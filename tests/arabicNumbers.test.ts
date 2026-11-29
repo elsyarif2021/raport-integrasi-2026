@@ -20,3 +20,8 @@ test('rank ordinals support known ranks and numeric fallback', () => {
   assert.equal(rankToArabicOrdinal(40), 'الأربعون');
   assert.equal(rankToArabicOrdinal(41), 'المرتبة ٤١');
 });
+
+test('non-finite scores do not produce undefined words', () => {
+  assert.equal(numberToArabicWords(NaN), 'NaN');
+  assert.equal(numberToArabicWords(Infinity), 'Infinity');
+});

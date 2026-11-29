@@ -13,6 +13,7 @@ const SATUAN = ['', 'Satu', 'Dua', 'Tiga', 'Empat', 'Lima', 'Enam', 'Tujuh', 'De
  */
 export function numberToIndonesianWords(n: number): string {
   const num = Math.round(n);
+  if (!Number.isFinite(num)) return String(num);
   if (num === 0) return 'Nol';
   if (num < 0) return `Minus ${numberToIndonesianWords(Math.abs(num))}`;
 
