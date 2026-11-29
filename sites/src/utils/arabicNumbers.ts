@@ -60,7 +60,7 @@ const TENS: Record<number, string> = {
 export function numberToArabicWords(num: number): string {
   const n = Math.round(num);
   if (n === 100) return 'مائة';
-  if (n < 0 || n > 100) return String(n);
+  if (!Number.isFinite(n) || n < 0 || n > 100) return String(n);
 
   if (n <= 9) {
     return ONES[n];

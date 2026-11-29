@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { filterSchedule, filterSubjects, filterTeachers, filterHomerooms } from '../utils/teacherDirectory';
 import { downloadCsv } from '../utils/csvExport';
 import {
   TEACHER_SUBJECTS_ENTRIES,
@@ -83,33 +84,7 @@ export const TeacherDatabaseView: React.FC<TeacherDatabaseViewProps> = ({
     return MASTER_TEACHING_SCHEDULE.reduce((acc, r) => acc + (r.hours || 0), 0);
   }, []);
 
-  const filteredSchedule = useMemo(() => {
-    return MASTER_TEACHING_SCHEDULE.filter((rec) => {
-      // Unit filter
-      if (scheduleUnitFilter !== 'ALL' && rec.unit !== scheduleUnitFilter) {
-        return false;
-      }
-      // Class filter
-      if (scheduleClassFilter !== 'ALL' && rec.className !== scheduleClassFilter) {
-        return false;
-      }
-      // Teacher filter
-      if (scheduleTeacherFilter !== 'ALL' && rec.teacherName !== scheduleTeacherFilter) {
-        return false;
-      }
-      // Search query
-      if (searchTerm.trim() !== '') {
-        const q = searchTerm.toLowerCase();
-        const matchNo = rec.no.toString().includes(q);
-        const matchClass = rec.className.toLowerCase().includes(q);
-        const matchSub = rec.subjectName.toLowerCase().includes(q);
-        const matchTeacher = rec.teacherName.toLowerCase().includes(q);
-        const matchUnit = rec.unit.toLowerCase().includes(q);
-        return matchNo || matchClass || matchSub || matchTeacher || matchUnit;
-      }
-      return true;
-    });
-  }, [scheduleUnitFilter, scheduleClassFilter, scheduleTeacherFilter, searchTerm]);
+  const filteredSchedule = useMemo(() => filterSchedule(MASTER_TEACHING_SCHEDULE, scheduleUnitFilter, scheduleClassFilter, scheduleTeacherFilter, searchTerm), [scheduleUnitFilter, scheduleClassFilter, scheduleTeacherFilter, searchTerm]);
 
   const filteredScheduleHours = useMemo(() => {
     return filteredSchedule.reduce((acc, r) => acc + (r.hours || 0), 0);
@@ -134,52 +109,10 @@ export const TeacherDatabaseView: React.FC<TeacherDatabaseViewProps> = ({
   const tmmiaCount = TEACHER_SUBJECTS_ENTRIES.filter((e) => e.unit === 'TMMIA').length;
 
   // Filtered entries for Mapel Tab
-  const filteredEntries = useMemo(() => {
-    return TEACHER_SUBJECTS_ENTRIES.filter((entry) => {
-      // Unit filter
-      if (selectedUnit !== 'ALL' && entry.unit !== selectedUnit) {
-        return false;
-      }
-      // Class filter
-      if (
-        selectedClassFilter !== 'ALL' &&
-        !entry.daftarKelas.some((c) => c.toLowerCase() === selectedClassFilter.toLowerCase())
-      ) {
-        return false;
-      }
-      // Search term
-      if (searchTerm.trim() !== '') {
-        const q = searchTerm.toLowerCase();
-        const matchCode = entry.kode.toLowerCase().includes(q);
-        const matchName = entry.namaMapel.toLowerCase().includes(q);
-        const matchTeacher = entry.guruPengampu.some((g) => g.toLowerCase().includes(q));
-        const matchClass = entry.daftarKelas.some((c) => c.toLowerCase().includes(q));
-        return matchCode || matchName || matchTeacher || matchClass;
-      }
-      return true;
-    });
-  }, [selectedUnit, selectedClassFilter, searchTerm]);
+  const filteredEntries = useMemo(() => filterSubjects(TEACHER_SUBJECTS_ENTRIES, selectedUnit, selectedClassFilter, searchTerm), [selectedUnit, selectedClassFilter, searchTerm]);
 
   // Filtered teachers for Teachers Tab
-  const filteredTeachers = useMemo(() => {
-    return teacherProfiles.filter((teacher) => {
-      // Unit filter
-      if (selectedUnit !== 'ALL' && !teacher.units.includes(selectedUnit as any)) {
-        return false;
-      }
-      // Search term
-      if (searchTerm.trim() !== '') {
-        const q = searchTerm.toLowerCase();
-        const matchName = teacher.name.toLowerCase().includes(q);
-        const matchSub = teacher.subjects.some((s) =>
-          s.namaMapel.toLowerCase().includes(q) || s.kode.toLowerCase().includes(q)
-        );
-        const matchClass = teacher.classesTaught.some((c) => c.toLowerCase().includes(q));
-        return matchName || matchSub || matchClass;
-      }
-      return true;
-    });
-  }, [teacherProfiles, selectedUnit, searchTerm]);
+  const filteredTeachers = useMemo(() => filterTeachers(teacherProfiles, selectedUnit, searchTerm), [teacherProfiles, selectedUnit, searchTerm]);
 
   // Filtered mapel and exact teachers per selected class for By-Class Tab
   const subjectsForSelectedClass = useMemo(() => {
@@ -194,27 +127,7 @@ export const TeacherDatabaseView: React.FC<TeacherDatabaseViewProps> = ({
   };
 
   // Filtered Wali Kelas
-  const filteredWaliKelas = useMemo(() => {
-    return DAFTAR_WALI_KELAS.filter((item) => {
-      // Unit filter
-      if (selectedWaliUnit !== 'ALL' && item.unit !== selectedWaliUnit) {
-        return false;
-      }
-      // Gender filter
-      if (selectedWaliGender !== 'ALL' && item.gender !== selectedWaliGender) {
-        return false;
-      }
-      // Search term
-      if (searchTerm.trim() !== '') {
-        const q = searchTerm.toLowerCase();
-        const matchClass = item.className.toLowerCase().includes(q);
-        const matchName = item.waliName.toLowerCase().includes(q);
-        const matchLevel = item.levelLabel?.toLowerCase().includes(q) || false;
-        return matchClass || matchName || matchLevel;
-      }
-      return true;
-    });
-  }, [selectedWaliUnit, selectedWaliGender, searchTerm]);
+  const filteredWaliKelas = useMemo(() => filterHomerooms(DAFTAR_WALI_KELAS, selectedWaliUnit, selectedWaliGender, searchTerm), [selectedWaliUnit, selectedWaliGender, searchTerm]);
 
   // Wali Kelas statistics
   const totalWali = DAFTAR_WALI_KELAS.length;
