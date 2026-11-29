@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { downloadCsv } from '../utils/csvExport';
 import {
   TEACHER_SUBJECTS_ENTRIES,
   getTeacherProfiles,
@@ -225,67 +226,18 @@ export const TeacherDatabaseView: React.FC<TeacherDatabaseViewProps> = ({
   // Export CSV
   const handleExportCSV = () => {
     if (activeSubTab === 'schedule') {
-      const headers = ['No', 'Kelas', 'Mata Pelajaran', 'Unit', 'Guru Pengampu', 'Jam Pelajaran (JP)'];
-      const rows = filteredSchedule.map((r) => [
-        r.no,
-        `"${r.className}"`,
-        `"${r.subjectName}"`,
-        `"${r.unit}"`,
-        `"${r.teacherName}"`,
-        r.hours,
-      ]);
-      const csvContent = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
-      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.setAttribute('href', url);
-      link.setAttribute('download', `Rincian_Mata_Pelajaran_Per_Kelas_1119_AlGhozali.csv`);
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      return;
+      downloadCsv('Rincian_Mata_Pelajaran_Per_Kelas_1119_AlGhozali.csv',
+        ['No', 'Kelas', 'Mata Pelajaran', 'Unit', 'Guru Pengampu', 'Jam Pelajaran (JP)'],
+        filteredSchedule.map(r => [r.no, r.className, r.subjectName, r.unit, r.teacherName, r.hours]));
+    } else if (activeSubTab === 'waliKelas') {
+      downloadCsv(`Daftar_Wali_Kelas_AlGhozali_${selectedWaliUnit}.csv`,
+        ['No', 'Nama Rombel / Kelas', 'Nama Wali Kelas & Gelar', 'Unit', 'Kategori Santri', 'Jenjang'],
+        filteredWaliKelas.map(w => [w.no, w.className, w.waliName, w.unit, w.gender, w.levelLabel || '']));
+    } else {
+      downloadCsv(`Database_Guru_Mata_Pelajaran_AlGhozali_${selectedUnit}.csv`,
+        ['Kode', 'Nama Mata Pelajaran', 'Unit', 'Guru Pengampu', 'Daftar Kelas'],
+        filteredEntries.map(e => [e.kode, e.namaMapel, e.unit, e.guruPengampu.join('; '), e.daftarKelas.join('; ')]));
     }
-
-    if (activeSubTab === 'waliKelas') {
-      const headers = ['No', 'Nama Rombel / Kelas', 'Nama Wali Kelas & Gelar', 'Unit', 'Kategori Santri', 'Jenjang'];
-      const rows = filteredWaliKelas.map((w) => [
-        w.no,
-        `"${w.className}"`,
-        `"${w.waliName}"`,
-        `"${w.unit}"`,
-        `"${w.gender}"`,
-        `"${w.levelLabel || ''}"`,
-      ]);
-      const csvContent = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
-      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.setAttribute('href', url);
-      link.setAttribute('download', `Daftar_Wali_Kelas_AlGhozali_${selectedWaliUnit}.csv`);
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      return;
-    }
-
-    const headers = ['Kode', 'Nama Mata Pelajaran', 'Unit', 'Guru Pengampu', 'Daftar Kelas'];
-    const rows = filteredEntries.map((e) => [
-      `"${e.kode}"`,
-      `"${e.namaMapel}"`,
-      `"${e.unit}"`,
-      `"${e.guruPengampu.join('; ')}"`,
-      `"${e.daftarKelas.join('; ')}"`,
-    ]);
-
-    const csvContent = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.setAttribute('href', url);
-    link.setAttribute('download', `Database_Guru_Mata_Pelajaran_AlGhozali_${selectedUnit}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
   };
 
   // Helper unit badge color
