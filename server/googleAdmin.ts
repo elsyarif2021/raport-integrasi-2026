@@ -68,7 +68,7 @@ export async function handleGoogleAdminRpc(request:Request,db:D1Database,secret:
   const raw=await request.text();if(raw.length>4096)return json({error:'Permintaan terlalu besar.'},413);
   if(!await verifyGoogleRpc(request,raw,secret))return json({error:'Koneksi tidak diizinkan.'},403);
   let body:any;try{body=JSON.parse(raw);}catch{return json({error:'Data tidak valid.'},400);}
-  if(body?.intent==='register'||body?.intent==='login') {
+  if((body?.intent==='register'||body?.intent==='login')&&typeof body.password==='string') {
    const id=request.headers.get('x-raport-rpc-id')!;
    try { await db.batch([db.prepare('DELETE FROM raport_google_operations WHERE expires_at<?').bind(Date.now()),db.prepare('INSERT INTO raport_google_operations (id,expires_at) VALUES (?,?)').bind(id,Date.now()+180000)]); }
    catch { return json({error:'Permintaan sudah digunakan. Silakan ulangi.'},409); }
