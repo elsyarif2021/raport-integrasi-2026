@@ -8,7 +8,7 @@ import { createPinBulk, getPinBulkCandidates } from './pinBulk';
 
 export interface Environment { DB: D1Database; ASSETS: Fetcher; RAPORT_PIN_BULK_KEY?:string }
 type Member = AccountIdentity & { user_id: string; email: string; loginMethod?: 'pin' | 'chatgpt' | 'google'; pinId?: string; isSuperAdmin?:boolean };
-const OWNER_EMAIL = 'lionxmumtaz@gmail.com';
+const OWNER_EMAILS = new Set(['lionxmumtaz@gmail.com', 'liyazsyarifuddin@gmail.com']);
 const roles = new Set(['admin', 'guru', 'wali_kelas']);
 const attitudes = new Set(['', 'Sangat Baik', 'Baik', 'Cukup', 'Perlu Bimbingan']);
 const identifier = (value: unknown): value is string => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(value) && !Object.hasOwn(Object.prototype, value) && value !== 'prototype';
@@ -30,7 +30,7 @@ async function memberFor(request: Request, db: D1Database): Promise<Member | nul
   if (!userId) throw new RequestError(401, 'Silakan masuk dengan ChatGPT.');
   const email = (request.headers.get('oai-authenticated-user-email') || '').trim().toLowerCase();
   let account = await db.prepare('SELECT user_id, email, name, role FROM raport_members WHERE user_id = ?').bind(userId).first<Member>();
-  if (!account && email === OWNER_EMAIL) {
+  if (!account && OWNER_EMAILS.has(email)) {
     await db.prepare("INSERT OR IGNORE INTO raport_members (user_id,email,name,role) VALUES (?,?,?,'admin')").bind(userId,email,'Abu Mumtaz').run();
   } else if (!account && email) {
     await db.prepare('INSERT OR IGNORE INTO raport_members (user_id,email,name,role) SELECT ?,email,name,role FROM raport_invitations WHERE email = ?').bind(userId,email).run();
