@@ -6,27 +6,9 @@ Versi Vercel kini memakai antarmuka terbaru yang sama dengan Raport Pondok di Si
 
 Frontend Vercel mengakses API pusat Sites melalui `api/raport.ts`. Siswa, nilai, penugasan, akun, dan PIN memakai database Sites yang sama; perubahan tersimpan langsung untuk kedua alamat aplikasi. Backend tetap memeriksa sesi dan kewenangan pada setiap permintaan.
 
-Guru, wali kelas, dan admin tambahan masuk menggunakan nama dan PIN yang sama dengan Sites. Link pribadi dapat dibagikan dari masing-masing alamat. Sesi browser terpisah untuk setiap domain. Pemilik tetap dapat menggunakan **Akses pemilik dengan ChatGPT** melalui Sites. Di Vercel, tab **Super admin** menyediakan **Daftar super admin** sekali dengan Google, lalu **Masuk dengan Google**.
+Guru, wali kelas, dan admin tambahan masuk menggunakan nama dan PIN yang sama dengan Sites. Link pribadi dapat dibagikan dari masing-masing alamat. Sesi browser terpisah untuk setiap domain. Super Admin menggunakan tab **Super admin** di Vercel dengan pendaftaran dan login nama, email, serta password. Google OAuth untuk Super Admin sudah dinonaktifkan. Pendaftaran dibatasi ke dua email pemilik yang telah ditetapkan: `lionxmumtaz@gmail.com` dan `liyazsyarifuddin@gmail.com`. Password di-hash PBKDF2 dan tidak disimpan sebagai teks biasa. Admin tambahan, guru, dan wali kelas tetap menggunakan akun internal dengan PIN yang dibuat atau dikelola Super Admin.
 
-Pendaftaran Google hanya menerima email pemilik yang sudah ditetapkan, `lionxmumtaz@gmail.com`, dengan email terverifikasi dan ID Google yang tetap. Pengunjung lain tidak dapat mendaftarkan diri sebagai super admin. Pendaftaran menyimpan profil tanpa membuat sesi login; tombol masuk digunakan setelah pendaftaran berhasil. Pemilik Google dihitung sebagai pemilik yang sama dalam batas 10 admin. Admin tambahan tetap dipilih dari data guru dan memakai PIN.
-
-## Mengaktifkan Google di Vercel
-
-1. Buat OAuth client bertipe **Web application** pada Google Cloud / Google Auth Platform. Atur consent screen dengan scope `openid`, `email`, dan `profile`. Bila aplikasi berstatus Testing, tambahkan email pemilik sebagai test user.
-2. Daftarkan **Authorized redirect URI** persis:
-
-   `https://raport-integrasi-2627.vercel.app/auth/google/callback`
-
-   `https://raport-integrasi-2026.vercel.app/auth/google/callback`
-
-3. Simpan `GOOGLE_CLIENT_ID` dan `GOOGLE_CLIENT_SECRET` di environment **Production** proyek Vercel `raport-integrasi-2627` dan `raport-integrasi-2026` jika keduanya akan dipakai. Pastikan masing-masing proyek memiliki `RAPORT_PROXY_KEY` yang sama dengan backend Sites; jangan mengganti atau mengungkap nilainya. Jangan memakai awalan `VITE_` atau menaruh secret dalam source/percakapan.
-4. Redeploy Vercel, lalu buka tab **Super admin**, pilih **Daftar super admin**, dan selesaikan verifikasi Google. Setelah berhasil, pilih **Masuk dengan Google**.
-
-Kode tidak memasang kredensial Google contoh. Selama `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, atau `RAPORT_PROXY_KEY` belum diisi secara valid, `GET /api/google?action=status` mengembalikan `configured:false` dan tombol Google dinonaktifkan dengan pesan pengaturan belum selesai. Alur Google memerlukan pengujian langsung oleh pemilik setelah konfigurasi; pengujian otomatis memakai identitas dan kunci sintetis.
-
-Origin dan callback Google hanya menerima dua domain produksi yang disebutkan di atas (allowlist di `server/googleOAuth.ts`). Jika domain produksi diganti, perbarui allowlist, pengujian, serta Authorized redirect URI di Google. Preview deployment tidak dapat dipakai sebagai callback alternatif.
-
-Tidak ada impor ulang atau penghapusan database Neon lama. Skrip dan backend Neon terdahulu masih berada dalam riwayat Git; endpoint Vercel aktif sekarang meneruskan permintaan ke Sites. Folder `sites/` menyimpan salinan source Sites.
+Pendaftaran Super Admin hanya dilakukan sekali per email yang diizinkan. Setelah terdaftar, gunakan email dan password untuk masuk. Batas 10 admin tetap berlaku; akun Super Admin kedua dihitung setelah terdaftar.
 
 ## Keamanan koneksi
 
