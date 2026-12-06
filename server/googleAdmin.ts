@@ -1,6 +1,6 @@
 import { verifyGoogleRpc } from './googleRpc.js';
 import { verifiedProxyRequest } from './proxyClient.js';
-export const GOOGLE_OWNER_EMAIL='lionxmumtaz@gmail.com';
+export const GOOGLE_SUPER_ADMIN_EMAILS=['lionxmumtaz@gmail.com','liyazsyarifuddin@gmail.com'] as const;
 export const GOOGLE_COOKIE='__Host-raport_google_session';
 export const GOOGLE_SESSION_SECONDS=8*60*60;
 export interface GoogleAdminIdentity {user_id:string;email:string;name:string;role:'admin';loginMethod:'google';isSuperAdmin:true}
@@ -13,7 +13,7 @@ export function googleSessionToken(request:Request) {
 export const googleSessionCookie=(token:string,maxAge=GOOGLE_SESSION_SECONDS)=>`${GOOGLE_COOKIE}=${token}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`;
 export async function googleAdminFor(request:Request,db:D1Database):Promise<GoogleAdminIdentity|null> {
  const token=googleSessionToken(request);if(!token)return null;
- const row=await db.prepare(`SELECT a.google_sub,a.email,a.name FROM raport_google_sessions s JOIN raport_google_admins a ON a.google_sub=s.google_sub WHERE s.token_hash=? AND s.expires_at>? AND a.email=?`).bind(await digest(token),Date.now(),GOOGLE_OWNER_EMAIL).first<{google_sub:string;email:string;name:string}>();
+ const row=await db.prepare(`SELECT a.google_sub,a.email,a.name FROM raport_google_sessions s JOIN raport_google_admins a ON a.google_sub=s.google_sub WHERE s.token_hash=? AND s.expires_at>? AND a.email IN (?,?)`).bind(await digest(token),Date.now(),...GOOGLE_SUPER_ADMIN_EMAILS).first<{google_sub:string;email:string;name:string}>();
  return row?{user_id:'google:'+row.google_sub,email:row.email,name:row.name,role:'admin',loginMethod:'google',isSuperAdmin:true}:null;
 }
 export async function googleContextFor(request:Request,db:D1Database,secret:unknown) {
@@ -32,8 +32,8 @@ export async function handleGoogleAdminRpc(request:Request,db:D1Database,secret:
   if(!await verifyGoogleRpc(request,raw,secret))return json({error:'Koneksi tidak diizinkan.'},403);
   let body:any;try{body=JSON.parse(raw);}catch{return json({error:'Data tidak valid.'},400);}
   const profile=body?.profile;
-  if(!['register','login'].includes(body?.intent)||!profile||typeof profile.sub!=='string'||!/^[a-zA-Z0-9_-]{1,255}$/.test(profile.sub)||typeof profile.name!=='string'||!profile.name.trim()||profile.name.length>200||profile.emailVerified!==true||typeof profile.email!=='string'||profile.email.toLowerCase()!==GOOGLE_OWNER_EMAIL)return json({error:'Email Google ini belum diizinkan menjadi super admin.'},403);
-  const email=GOOGLE_OWNER_EMAIL,name=profile.name.trim(),id=request.headers.get('x-raport-rpc-id')!;
+  if(!['register','login'].includes(body?.intent)||!profile||typeof profile.sub!=='string'||!/^[a-zA-Z0-9_-]{1,255}$/.test(profile.sub)||typeof profile.name!=='string'||!profile.name.trim()||profile.name.length>200||profile.emailVerified!==true||typeof profile.email!=='string'||!GOOGLE_SUPER_ADMIN_EMAILS.includes(profile.email.toLowerCase() as typeof GOOGLE_SUPER_ADMIN_EMAILS[number]))return json({error:'Email Google ini belum diizinkan menjadi super admin.'},403);
+  const email=profile.email.toLowerCase(),name=profile.name.trim(),id=request.headers.get('x-raport-rpc-id')!;
   const existing=await db.prepare('SELECT google_sub,email FROM raport_google_admins WHERE email=? OR google_sub=?').bind(email,profile.sub).first<{google_sub:string;email:string}>();
   if(existing&&(existing.google_sub!==profile.sub||existing.email!==email))return json({error:'Akun Google tidak sesuai dengan pemilik terdaftar.'},403);
   if(body.intent==='login'&&!existing)return json({error:'Daftar super admin terlebih dahulu.',code:'not_registered'},409);
