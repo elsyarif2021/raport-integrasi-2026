@@ -15,7 +15,9 @@ export async function handler(request: Request): Promise<Response> {
     return json({ error: 'Login Google telah dinonaktifkan. Gunakan email dan password Super Admin.' }, 410);
   }
   if (request.method !== 'POST') return json({ error: 'Metode tidak tersedia.' }, 405);
-  if (request.headers.get('sec-fetch-site') === 'cross-site') return json({ error: 'Permintaan lintas situs ditolak.' }, 403);
+  const requestOrigin = request.headers.get('origin');
+  if (!requestOrigin || requestOrigin !== url.origin || request.headers.get('sec-fetch-site') === 'cross-site')
+    return json({ error: 'Permintaan lintas situs ditolak.' }, 403);
   if (request.headers.get('content-type')?.split(';')[0] !== 'application/json') return json({ error: 'Format data tidak valid.' }, 415);
   const config: Partial<GoogleConfig> = { proxyKey: process.env.RAPORT_PROXY_KEY };
   if (typeof config.proxyKey !== 'string' || config.proxyKey.length < 32) return json({ error: 'Layanan autentikasi belum dikonfigurasi.' }, 503);
@@ -43,7 +45,10 @@ export async function handler(request: Request): Promise<Response> {
     if (!response.ok || !result.ok) return json({ error: result.error || 'Autentikasi gagal.', code: result.code }, response.status);
     if (action === 'register') return json({ ok: true, registered: true });
     if (typeof result.token !== 'string' || !/^[a-f0-9]{64}$/.test(result.token)) return json({ error: 'Token sesi tidak valid.' }, 502);
-    return json({ ok: true }, 200, { 'Set-Cookie': [googleSessionCookie(result.token), 'raport_pin_session=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0'] });
+    const response = json({ ok: true });
+    response.headers.append('Set-Cookie', googleSessionCookie(result.token));
+    response.headers.append('Set-Cookie', 'raport_pin_session=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0');
+    return response;
   } catch {
     return json({ error: 'Backend autentikasi tidak dapat dihubungi.' }, 502);
   }
