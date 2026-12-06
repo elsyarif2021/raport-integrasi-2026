@@ -72,7 +72,7 @@ export interface PinBulkResult {
 export type JenjangUnit = 'SMP' | 'SMA' | 'TMMIA';
 
 export interface AuthUser {
-  loginMethod?: 'pin' | 'chatgpt' | 'google';
+  loginMethod?: 'pin' | 'chatgpt' | 'google' | 'password';
   isSuperAdmin?: boolean;
   email?: string;
   role: UserRole;
