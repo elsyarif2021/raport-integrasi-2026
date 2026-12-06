@@ -28,8 +28,11 @@ function equalHash(left:string,right:string) {
 
 // Reserve the owner's place even before their first platform sign-in. Email invitations and members count once.
 const ADMIN_COUNT_SQL=`(SELECT count(*) FROM raport_pin_accounts WHERE role='admin') + (SELECT count(*) FROM (
-  SELECT '${OWNER_EMAILS[0]}' AS email UNION SELECT '${OWNER_EMAILS[1]}' AS email UNION SELECT email FROM raport_members WHERE role='admin'
-  UNION SELECT email FROM raport_invitations WHERE role='admin' AND email NOT IN (SELECT email FROM raport_members)))`;
+  SELECT '${OWNER_EMAILS[0]}' AS email
+  UNION SELECT email FROM raport_google_admins WHERE email='${OWNER_EMAILS[1]}'
+  UNION SELECT email FROM raport_members WHERE role='admin' AND email NOT IN ('${OWNER_EMAILS[0]}','${OWNER_EMAILS[1]}')
+  UNION SELECT email FROM raport_invitations WHERE role='admin' AND email NOT IN (SELECT email FROM raport_members)
+    AND email NOT IN ('${OWNER_EMAILS[0]}','${OWNER_EMAILS[1]}')))`;
 export async function getAdminCount(db:D1Database) {
   return Number((await db.prepare(`SELECT (${ADMIN_COUNT_SQL}) AS total`).first<{total:number}>())?.total ?? 1);
 }
