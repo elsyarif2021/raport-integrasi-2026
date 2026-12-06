@@ -1,5 +1,5 @@
 import { EncryptJWT, jwtDecrypt, jwtVerify, createRemoteJWKSet, type JWTVerifyGetKey } from 'jose';
-import { GOOGLE_OWNER_EMAIL } from './googleAdmin.js';
+import { GOOGLE_SUPER_ADMIN_EMAILS } from './googleAdmin.js';
 import { validProxyKey } from './proxyClient.js';
 
 export const APP_ORIGIN = 'https://raport-integrasi-2627.vercel.app';
@@ -60,10 +60,10 @@ export async function verifyGoogleIdentity(token: string, clientId: string, nonc
     issuer: ['accounts.google.com', 'https://accounts.google.com'], requiredClaims: ['sub', 'exp', 'iat', 'nonce', 'email', 'email_verified'],
     maxTokenAge: '10m', clockTolerance: 5 });
   if (payload.nonce !== nonce || payload.email_verified !== true || typeof payload.email !== 'string'
-    || payload.email.toLowerCase() !== GOOGLE_OWNER_EMAIL || typeof payload.sub !== 'string'
+    || !GOOGLE_SUPER_ADMIN_EMAILS.includes(payload.email.toLowerCase() as typeof GOOGLE_SUPER_ADMIN_EMAILS[number]) || typeof payload.sub !== 'string'
     || !/^[a-zA-Z0-9_-]{1,255}$/.test(payload.sub) || (payload.azp !== undefined && payload.azp !== clientId)
     || (Array.isArray(payload.aud) && payload.aud.length > 1 && payload.azp !== clientId)) throw new Error('Google account not allowed');
-  return { sub: payload.sub, email: GOOGLE_OWNER_EMAIL, emailVerified: true,
+  return { sub: payload.sub, email: payload.email.toLowerCase(), emailVerified: true,
     name: typeof payload.name === 'string' && payload.name.trim() ? payload.name.trim().slice(0, 200) : 'Super Admin' };
 }
 export async function exchangeGoogleCode(code: string, flow: GoogleFlow, config: GoogleConfig, fetcher: typeof fetch = fetch, keys?: JWTVerifyGetKey, origin = APP_ORIGIN) {
