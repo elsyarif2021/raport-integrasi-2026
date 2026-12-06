@@ -75,6 +75,19 @@ test('Google registration requires a verified allowlisted identity, signup befor
   assert.equal((await handleGoogleAdminRpc(await signed({ intent: 'login', profile }, String(Date.now() - 100000)), db.env().DB, key)).status, 403);
   db.sql.close();
 });
+test('Second allowlisted Super Admin can register and sign in independently', async () => {
+  const db = new Database();
+  const second = { sub: 'google-superadmin-2', email: 'liyazsyarifuddin@gmail.com', name: 'Admin Kedua', emailVerified: true };
+  assert.equal((await rpc(db, { intent: 'register', profile: second })).status, 200);
+  const login = await rpc(db, { intent: 'login', profile: second });
+  assert.equal(login.status, 200);
+  const { token, user } = await login.json() as any;
+  assert.match(token, /^[a-f0-9]{64}$/);
+  assert.equal(user.email, second.email);
+  assert.equal(user.isSuperAdmin, true);
+  assert.equal(await googleAdminFor(client('session', googleSessionCookie(token).split(';')[0]), db.env().DB) !== null, true);
+  db.sql.close();
+});
 test('Google sessions cross only the signed Vercel bridge, retain super admin permissions, and logout revokes the token', async () => {
   const db = new Database(); await rpc(db, { intent: 'register', profile });
   const { token } = await (await rpc(db, { intent: 'login', profile })).json() as any;

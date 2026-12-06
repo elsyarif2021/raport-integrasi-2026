@@ -36,9 +36,11 @@ test('OAuth uses encrypted expiring state cookies, independent nonce, and a matc
     .setIssuer('raport-google-flow').setAudience(APP_ORIGIN).setIssuedAt(1).setExpirationTime(2).encrypt(encryptionKey);
   await assert.rejects(readGoogleFlow(callback(auth, FLOW_COOKIE + '=' + old), config));
 });
-test('Google ID tokens must pass signature, issuer, audience, expiry, nonce, verified email, and owner authorization', async () => {
+test('Google ID tokens must pass signature, issuer, audience, expiry, nonce, verified email, and allowlisted administrator authorization', async () => {
   const nonce = 'ab'.repeat(32), valid = await idToken(nonce);
   assert.equal((await verifyGoogleIdentity(valid, config.clientId, nonce, keys)).email, 'lionxmumtaz@gmail.com');
+  const secondAdmin = await verifyGoogleIdentity(await idToken(nonce, { email: 'liyazsyarifuddin@gmail.com' }), config.clientId, nonce, keys);
+  assert.equal(secondAdmin.email, 'liyazsyarifuddin@gmail.com');
   for (const claims of [{ nonce: 'other' }, { email_verified: false }, { email: 'visitor@gmail.com' }, { azp: 'other-client' }])
     await assert.rejects(verifyGoogleIdentity(await idToken(nonce, claims), config.clientId, nonce, keys));
   await assert.rejects(verifyGoogleIdentity(valid, 'wrong-client', nonce, keys));
