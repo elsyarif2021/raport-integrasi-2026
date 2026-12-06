@@ -44,6 +44,7 @@ export const writeGuards = sqliteTable('raport_write_guards', {
 export const googleAdmins = sqliteTable('raport_google_admins', {
   googleSub: text('google_sub').primaryKey(), email: text('email').notNull().unique(),
   name: text('name').notNull(), createdAt: integer('created_at').notNull(),
+  passwordHash: text('password_hash'), passwordSalt: text('password_salt'),
 });
 export const googleSessions = sqliteTable('raport_google_sessions', {
   tokenHash: text('token_hash').primaryKey(), googleSub: text('google_sub').notNull().references(()=>googleAdmins.googleSub,{onDelete:'cascade'}),
