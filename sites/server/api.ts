@@ -7,7 +7,7 @@ import { revokeGoogleSession, type GoogleAdminIdentity } from './googleAdmin';
 import { createPinBulk, getPinBulkCandidates } from './pinBulk';
 
 export interface Environment { DB: D1Database; ASSETS: Fetcher; RAPORT_PIN_BULK_KEY?:string }
-type Member = AccountIdentity & { user_id: string; email: string; loginMethod?: 'pin' | 'chatgpt' | 'google'; pinId?: string; isSuperAdmin?:boolean };
+type Member = AccountIdentity & { user_id: string; email: string; loginMethod?: 'pin' | 'chatgpt' | 'google' | 'password'; pinId?: string; isSuperAdmin?:boolean };
 const OWNER_EMAILS = new Set(['lionxmumtaz@gmail.com', 'liyazsyarifuddin@gmail.com']);
 const roles = new Set(['admin', 'guru', 'wali_kelas']);
 const attitudes = new Set(['', 'Sangat Baik', 'Baik', 'Cukup', 'Perlu Bimbingan']);
