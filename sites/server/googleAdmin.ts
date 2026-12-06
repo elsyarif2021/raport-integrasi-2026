@@ -3,7 +3,7 @@ import { verifiedProxyRequest } from './proxyClient';
 export const GOOGLE_SUPER_ADMIN_EMAILS=['lionxmumtaz@gmail.com','liyazsyarifuddin@gmail.com'] as const;
 export const GOOGLE_COOKIE='__Host-raport_google_session';
 export const GOOGLE_SESSION_SECONDS=8*60*60;
-export interface GoogleAdminIdentity {user_id:string;email:string;name:string;role:'admin';loginMethod:'google';isSuperAdmin:true}
+export interface GoogleAdminIdentity {user_id:string;email:string;name:string;role:'admin';loginMethod:'google'|'password';isSuperAdmin:true}
 const hex=(value:Uint8Array)=>Array.from(value,byte=>byte.toString(16).padStart(2,'0')).join('');
 const digest=async(value:string)=>hex(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value))));
 export function googleSessionToken(request:Request) {
@@ -28,7 +28,7 @@ const passwordHex=(value:Uint8Array)=>Array.from(value,b=>b.toString(16).padStar
 const fromHex=(value:string)=>new Uint8Array(value.match(/.{2}/g)?.map(part=>parseInt(part,16))??[]);
 async function passwordDigest(password:string,salt:Uint8Array){
  const key=await crypto.subtle.importKey('raw',new TextEncoder().encode(password),'PBKDF2',false,['deriveBits']);
- return passwordHex(new Uint8Array(await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt,iterations:210000},key,256)));
+ return passwordHex(new Uint8Array(await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:new Uint8Array(salt).buffer as ArrayBuffer,iterations:210000},key,256)));
 }
 function safeEqual(a:string,b:string){if(a.length!==b.length)return false;let diff=0;for(let i=0;i<a.length;i++)diff|=a.charCodeAt(i)^b.charCodeAt(i);return diff===0;}
 async function handlePasswordAdmin(body:any,db:D1Database,id:string){
@@ -38,7 +38,7 @@ async function handlePasswordAdmin(body:any,db:D1Database,id:string){
  if(!GOOGLE_SUPER_ADMIN_EMAILS.includes(email as typeof GOOGLE_SUPER_ADMIN_EMAILS[number]))return {status:403,body:{error:'Email ini tidak masuk daftar Super Admin yang diizinkan.'}};
  if(!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)||email.length>254||password.length<12||password.length>128)return {status:400,body:{error:'Email tidak valid atau password harus 12–128 karakter.'}};
  if(body.intent==='register'&&(!name||name.length>100))return {status:400,body:{error:'Nama wajib diisi, maksimal 100 karakter.'}};
- const existing=await db.prepare('SELECT google_sub,password_hash FROM raport_google_admins WHERE email=?').bind(email).first<{google_sub:string;password_hash:string|null}>();
+ const existing=await db.prepare('SELECT google_sub,password_hash FROM raport_google_admins WHERE email=?').bind(email).first<{google_sub:string;password_hash:string|null;password_salt:string|null}>();
  if(body.intent==='register'&&existing?.password_hash)return {status:409,body:{error:'Email Super Admin sudah terdaftar. Silakan masuk.'}};
  if(body.intent==='login'&&!existing?.password_hash)return {status:409,body:{error:'Email belum terdaftar. Daftarkan Super Admin terlebih dahulu.',code:'not_registered'}};
  let salt:string,hash:string,subject:string;
