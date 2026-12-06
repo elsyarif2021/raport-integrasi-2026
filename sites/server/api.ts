@@ -236,11 +236,11 @@ export async function handleApi(request: Request, env: Environment, googleContex
           SELECT email,name,role FROM raport_members UNION SELECT email,name,role FROM raport_invitations
           WHERE email NOT IN (SELECT email FROM raport_members)) AS account
           LEFT JOIN raport_login_links AS link ON link.email=account.email ORDER BY account.name`).all<{email:string;name:string;role:UserRole;hasLoginLink:number}>();
-        return json({members:members.results.map(member=>({...member,hasLoginLink:Boolean(member.hasLoginLink)})),ownerEmail:OWNER_EMAIL});
+        return json({members:members.results.map(member=>({...member,hasLoginLink:Boolean(member.hasLoginLink)})),ownerEmail:[...OWNER_EMAILS][0],ownerEmails:[...OWNER_EMAILS]});
       }
       const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length>254) invalid();
-      if (email === OWNER_EMAIL) forbidden();
+      if (OWNER_EMAILS.has(email)) forbidden();
       if (body.revoke === true) {
         await env.DB.batch([
           env.DB.prepare('DELETE FROM raport_invitations WHERE email=?').bind(email),
