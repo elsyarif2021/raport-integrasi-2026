@@ -123,3 +123,18 @@ test('Switching between Google and PIN revokes the previous session; expired Goo
   assert.equal((await bridge(client('session', secondCookie))).status, 401);
   db.sql.close();
 });
+
+test('Super Admin password RPC accepts allowlisted username without a client-supplied email', async () => {
+  const db = new Database();
+  const username = 'lionxmumtaz';
+  const register = await rpc(db, { intent: 'register', username, name: username, password: 'Correct-Horse-2030!' });
+  assert.equal(register.status, 200);
+  const login = await rpc(db, { intent: 'login', username, name: username, password: 'Correct-Horse-2030!' });
+  assert.equal(login.status, 200);
+  const result = await login.json() as any;
+  assert.match(result.token, /^[a-f0-9]{64}$/);
+  assert.equal(result.user.isSuperAdmin, true);
+  assert.equal((await rpc(db, { intent: 'login', username: 'unknown-owner', name: 'unknown-owner', password: 'Correct-Horse-2030!' })).status, 403);
+  assert.equal((await rpc(db, { intent: 'login', username, name: username, password: 'Wrong-Password-2030!' })).status, 401);
+  db.sql.close();
+});

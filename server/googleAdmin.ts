@@ -32,15 +32,17 @@ async function passwordDigest(password:string,salt:Uint8Array){
 }
 function safeEqual(a:string,b:string){if(a.length!==b.length)return false;let diff=0;for(let i=0;i<a.length;i++)diff|=a.charCodeAt(i)^b.charCodeAt(i);return diff===0;}
 async function handlePasswordAdmin(body:any,db:D1Database,id:string){
- const email=typeof body.email==='string'?body.email.trim().toLowerCase():'';
+ const username=typeof body.username==='string'?body.username.trim().toLowerCase():'';
+ const ownerAccounts:Record<string,string>={'lionxmumtaz':'lionxmumtaz@gmail.com','liyazsyarifuddin':'liyazsyarifuddin@gmail.com'};
+ const email=ownerAccounts[username]??'';
  const name=typeof body.name==='string'?body.name.trim():'';
  const password=typeof body.password==='string'?body.password:'';
- if(!GOOGLE_SUPER_ADMIN_EMAILS.includes(email as typeof GOOGLE_SUPER_ADMIN_EMAILS[number]))return {status:403,body:{error:'Email ini tidak masuk daftar Super Admin yang diizinkan.'}};
- if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||email.length>254||password.length<12||password.length>128)return {status:400,body:{error:'Email tidak valid atau password harus 12–128 karakter.'}};
- if(body.intent==='register'&&(!name||name.length>100))return {status:400,body:{error:'Nama wajib diisi, maksimal 100 karakter.'}};
+ if(!email)return {status:403,body:{error:'Username ini tidak masuk daftar Super Admin yang diizinkan.'}};
+ if(password.length<12||password.length>128)return {status:400,body:{error:'Password harus 12–128 karakter.'}};
+ if(body.intent==='register'&&(!name||name.length>100))return {status:400,body:{error:'Nama akun wajib diisi, maksimal 100 karakter.'}};
  const existing=await db.prepare('SELECT google_sub,password_hash FROM raport_google_admins WHERE email=?').bind(email).first<{google_sub:string;password_hash:string|null;password_salt:string|null}>();
- if(body.intent==='register'&&existing?.password_hash)return {status:409,body:{error:'Email Super Admin sudah terdaftar. Silakan masuk.'}};
- if(body.intent==='login'&&!existing?.password_hash)return {status:409,body:{error:'Email belum terdaftar. Daftarkan Super Admin terlebih dahulu.',code:'not_registered'}};
+ if(body.intent==='register'&&existing?.password_hash)return {status:409,body:{error:'Username Super Admin sudah terdaftar. Silakan masuk.'}};
+ if(body.intent==='login'&&!existing?.password_hash)return {status:409,body:{error:'Username belum terdaftar. Daftarkan Super Admin terlebih dahulu.',code:'not_registered'}};
  let salt:string,hash:string,subject:string;
  if(body.intent==='register'){
   const saltBytes=crypto.getRandomValues(new Uint8Array(16));salt=passwordHex(saltBytes);hash=await passwordDigest(password,saltBytes);subject=existing?.google_sub??('password:'+email);
@@ -48,7 +50,7 @@ async function handlePasswordAdmin(body:any,db:D1Database,id:string){
   return {status:200,body:{ok:true,registered:true}};
  }
  salt=existing!.password_salt??'';hash=existing!.password_hash??'';
- if(!/^[a-f0-9]{32}$/.test(salt)||!/^[a-f0-9]{64}$/.test(hash)||!safeEqual(await passwordDigest(password,fromHex(salt)),hash))return {status:401,body:{error:'Email atau password salah.'}};
+ if(!/^[a-f0-9]{32}$/.test(salt)||!/^[a-f0-9]{64}$/.test(hash)||!safeEqual(await passwordDigest(password,fromHex(salt)),hash))return {status:401,body:{error:'Username atau password salah.'}};
  const row=await db.prepare('SELECT google_sub,name FROM raport_google_admins WHERE email=?').bind(email).first<{google_sub:string;name:string}>();
  if(!row)return {status:401,body:{error:'Email atau password salah.'}};
  const token=passwordHex(crypto.getRandomValues(new Uint8Array(32)));

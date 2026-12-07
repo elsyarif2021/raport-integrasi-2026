@@ -57,7 +57,7 @@ export function createGoogleHandler({ configuration, fetcher = fetch, keys }: {
   };
 }
 
-// Production routes: Google OAuth flow is retired for Super Admin; use email/password.
+// Production routes: Google OAuth is retired; Super Admin uses username/password with a backend-resolved owner identity.
 async function emailPasswordHandler(request: Request): Promise<Response> {
  const url=new URL(request.url);
  if(!isGoogleAppOrigin(url.origin))return Response.json({error:'Origin tidak diizinkan.'},{status:403,headers:privateHeaders});
@@ -80,7 +80,7 @@ async function emailPasswordHandler(request: Request): Promise<Response> {
  const ownerEmail=ownerAccounts[username];
  if(!ownerEmail)return Response.json({error:'Nama akun ini tidak termasuk daftar pemilik yang diizinkan.'},{status:403,headers:privateHeaders});
  const previousSession=cookieValue(request,GOOGLE_COOKIE),previousPinSession=cookieValue(request,'raport_pin_session');
- const body=JSON.stringify({intent:action,name:username,email:ownerEmail,password:input.password,
+ const body=JSON.stringify({intent:action,username,name:username,password:input.password,
   ...(previousSession&&/^[a-f0-9]{64}$/.test(previousSession)?{previousSession}:{}),
   ...(previousPinSession&&/^[a-f0-9]{64}$/.test(previousPinSession)?{previousPinSession}:{})});
  try{
