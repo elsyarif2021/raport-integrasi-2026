@@ -36,7 +36,7 @@ async function handlePasswordAdmin(body:any,db:D1Database,id:string){
  const name=typeof body.name==='string'?body.name.trim():'';
  const password=typeof body.password==='string'?body.password:'';
  if(!GOOGLE_SUPER_ADMIN_EMAILS.includes(email as typeof GOOGLE_SUPER_ADMIN_EMAILS[number]))return {status:403,body:{error:'Email ini tidak masuk daftar Super Admin yang diizinkan.'}};
- if(!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)||email.length>254||password.length<12||password.length>128)return {status:400,body:{error:'Email tidak valid atau password harus 12–128 karakter.'}};
+ if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||email.length>254||password.length<12||password.length>128)return {status:400,body:{error:'Email tidak valid atau password harus 12–128 karakter.'}};
  if(body.intent==='register'&&(!name||name.length>100))return {status:400,body:{error:'Nama wajib diisi, maksimal 100 karakter.'}};
  const existing=await db.prepare('SELECT google_sub,password_hash FROM raport_google_admins WHERE email=?').bind(email).first<{google_sub:string;password_hash:string|null;password_salt:string|null}>();
  if(body.intent==='register'&&existing?.password_hash)return {status:409,body:{error:'Email Super Admin sudah terdaftar. Silakan masuk.'}};
