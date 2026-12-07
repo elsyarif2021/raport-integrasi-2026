@@ -74,9 +74,13 @@ async function emailPasswordHandler(request: Request): Promise<Response> {
  if(typeof proxyKey!=='string'||proxyKey.length<32)return Response.json({error:'Layanan autentikasi belum dikonfigurasi.'},{status:503,headers:privateHeaders});
  const action=url.searchParams.get('action');if(action!=='register'&&action!=='login')return Response.json({error:'Operasi tidak tersedia.'},{status:400,headers:privateHeaders});
  let input:any;try{const raw=await request.text();if(raw.length>2048)return Response.json({error:'Permintaan terlalu besar.'},{status:413,headers:privateHeaders});input=JSON.parse(raw);}catch{return Response.json({error:'Data autentikasi tidak valid.'},{status:400,headers:privateHeaders});}
- if(typeof input.email!=='string'||typeof input.password!=='string'||(action==='register'&&typeof input.name!=='string'))return Response.json({error:'Nama, email, dan password wajib diisi.'},{status:400,headers:privateHeaders});
+ if(typeof input.name!=='string'||typeof input.password!=='string')return Response.json({error:'Nama akun dan password wajib diisi.'},{status:400,headers:privateHeaders});
+ const ownerAccounts:Record<string,string>={'lionxmumtaz':'lionxmumtaz@gmail.com','liyazsyarifuddin':'liyazsyarifuddin@gmail.com'};
+ const username=input.name.trim().toLowerCase();
+ const ownerEmail=ownerAccounts[username];
+ if(!ownerEmail)return Response.json({error:'Nama akun ini tidak termasuk daftar pemilik yang diizinkan.'},{status:403,headers:privateHeaders});
  const previousSession=cookieValue(request,GOOGLE_COOKIE),previousPinSession=cookieValue(request,'raport_pin_session');
- const body=JSON.stringify({intent:action,name:input.name,email:input.email.trim().toLowerCase(),password:input.password,
+ const body=JSON.stringify({intent:action,name:username,email:ownerEmail,password:input.password,
   ...(previousSession&&/^[a-f0-9]{64}$/.test(previousSession)?{previousSession}:{}),
   ...(previousPinSession&&/^[a-f0-9]{64}$/.test(previousPinSession)?{previousPinSession}:{})});
  try{
