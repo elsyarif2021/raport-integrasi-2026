@@ -3,8 +3,8 @@ import type { AuthUser, StudentRecord, PinBulkCandidate, PinBulkResult, UserRole
 export type StudentChange =
   | { kind: 'score'; id: string; subjectId: string; value: number }
   | { kind: 'attitude'; id: string; value: string }
-  | { kind: 'identity'; id: string; name?: string; nisn?: string }
-  | { kind: 'upsert'; student: Pick<StudentRecord, 'id' | 'classId' | 'name' | 'nisn' | 'scores' | 'keterangan'> }
+  | { kind: 'identity'; id: string; name?: string; nisn?: string; no?:number }
+  | { kind: 'upsert'; student: Pick<StudentRecord, 'id' | 'classId' | 'name' | 'nisn' | 'scores' | 'keterangan'> & Partial<Pick<StudentRecord,'no'>> }
   | { kind: 'delete'; id: string };
 
 export class RaportApiError extends Error {

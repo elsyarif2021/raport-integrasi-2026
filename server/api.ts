@@ -72,7 +72,8 @@ export async function saveStudents(db: D1Database, account: AccountIdentity, inp
       if (!object(item) || !identifier(item.classId) || !classes.has(item.classId) || !nisn(item.nisn) || !text(item.name,200) || !item.name.trim()) invalid();
       if (!object(item.scores) || Object.entries(item.scores).some(([key,value]) => !identifier(key) || !score(value))) invalid();
       if (item.keterangan !== undefined && !text(item.keterangan,250)) invalid();
-      records.set(id,{ ...previous, id, no: previous?.no ?? 0, classId: item.classId, name: item.name.trim(), nisn: item.nisn, schoolType: classes.get(item.classId)?.schoolType || 'mukim', scores: item.scores, keterangan: item.keterangan ?? previous?.keterangan ?? '' });
+      if (item.no !== undefined && (!Number.isSafeInteger(item.no) || item.no < 0 || item.no > 10000)) invalid();
+      records.set(id,{ ...previous, id, no: item.no ?? previous?.no ?? 0, classId: item.classId, name: item.name.trim(), nisn: item.nisn, schoolType: classes.get(item.classId)?.schoolType || 'mukim', scores: item.scores, keterangan: item.keterangan ?? previous?.keterangan ?? '' });
       continue;
     }
     if (!previous || !access.canRead(previous.classId)) forbidden();
@@ -91,7 +92,8 @@ export async function saveStudents(db: D1Database, account: AccountIdentity, inp
         if (!admin) forbidden();
         if (change.name !== undefined && (!text(change.name,200) || !change.name.trim())) invalid();
         if (change.nisn !== undefined && !nisn(change.nisn)) invalid();
-        records.set(id,{...previous,name:change.name?.trim() ?? previous.name,nisn:change.nisn ?? previous.nisn});
+        if (change.no !== undefined && (!Number.isSafeInteger(change.no) || change.no < 0 || change.no > 10000)) invalid();
+        records.set(id,{...previous,name:change.name?.trim() ?? previous.name,nisn:change.nisn ?? previous.nisn,no:change.no ?? previous.no});
         break;
       case 'delete':
         if (!admin) forbidden();

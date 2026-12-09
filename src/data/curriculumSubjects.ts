@@ -1388,7 +1388,7 @@ export function getCurriculumKeyForClass(classId: string = '1a'): string {
  * Returns the exact list of Subject objects for a given class ID
  * in the official sequence and with correct Arabic translations, categories, and KKM.
  */
-export function getSubjectsForClass(classId: string = '1a'): Subject[] {
+export function getDefaultSubjectsForClass(classId: string = '1a'): Subject[] {
   const currKey = getCurriculumKeyForClass(classId);
   const def = CURRICULUM_LOOKUP[currKey] || CURRICULUM_LOOKUP['1'];
 
@@ -1410,6 +1410,15 @@ export function getSubjectsForClass(classId: string = '1a'): Subject[] {
       kkm: info.kkm || 70,
     };
   });
+}
+
+let configuredClassSubjects:Record<string,Subject[]>|undefined;
+export function configureClassSubjects(subjectsByClass:Record<string,Subject[]>|undefined) {
+  configuredClassSubjects=subjectsByClass===undefined?undefined:Object.fromEntries(
+    Object.entries(subjectsByClass).map(([id,subjects])=>[id,subjects.map(subject=>({...subject}))]));
+}
+export function getSubjectsForClass(classId:string='1a'):Subject[] {
+  return configuredClassSubjects?.[classId]?.map(subject=>({...subject}))??getDefaultSubjectsForClass(classId);
 }
 
 /**

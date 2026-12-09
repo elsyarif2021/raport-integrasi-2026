@@ -25,7 +25,9 @@ import { LoginView } from './components/LoginView';
 import { OwnerProfileView } from './components/OwnerProfileView';
 import { ChangePinView } from './components/ChangePinView';
 import { AccountAccessModal } from './components/AccountAccessModal';
-import { getSubjectsForClass, ensureStudentScoresForClass, MASTER_SUBJECTS_CATALOG } from './data/curriculumSubjects';
+import { configureClassSubjects, getSubjectsForClass, ensureStudentScoresForClass, MASTER_SUBJECTS_CATALOG } from './data/curriculumSubjects';
+import { getMasterData, masterSubjectsForClasses } from './services/masterDataApi';
+import type { MasterData } from './types/masterData';
 import { getWaliKelasForClass } from './data/waliKelasDatabase';
 import { canUserEditSubject, getJenjangForClass } from './utils/authHelpers';
 import { canManageClass, selectWorkspaceClasses } from './utils/workspaceAccess';
@@ -294,6 +296,19 @@ export default function App() {
     }
   }, [customClassSubjects]);
 
+  const applyMasterData = (data:MasterData) => {
+    const subjectsByClass=masterSubjectsForClasses(data,classes);
+    configureClassSubjects(subjectsByClass);
+    setCustomClassSubjects(subjectsByClass);
+    setCustomSubjectOverrides(prev=>({...prev,...Object.fromEntries(data.subjects.map(subject=>[subject.id,{...prev[subject.id],nameId:undefined,nameAr:undefined}]))}));
+  };
+  useEffect(()=>{
+    if(!currentUser)return;
+    let cancelled=false;
+    void getMasterData().then(data=>{if(!cancelled)applyMasterData(data);})
+      .catch(error=>{if(!cancelled)setAccessMessage(error instanceof Error?error.message:'Data master belum dapat dimuat.');});
+    return ()=>{cancelled=true;};
+  },[currentUser?.name,currentUser?.role]);
   const handleUpdateSubjectName = (
     subjectId: string,
     overrides: { nameAr?: string; nameId?: string; customTerbilang?: string }
