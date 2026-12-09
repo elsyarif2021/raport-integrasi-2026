@@ -57,41 +57,6 @@ export function createGoogleHandler({ configuration, fetcher = fetch, keys }: {
   };
 }
 
-// Production routes: Google OAuth flow is retired for Super Admin; use email/password.
-async function emailPasswordHandler(request: Request): Promise<Response> {
- const url=new URL(request.url);
- if(!isGoogleAppOrigin(url.origin))return Response.json({error:'Origin tidak diizinkan.'},{status:403,headers:privateHeaders});
- if(request.method==='GET'){
-  if(url.searchParams.get('action')==='status')return Response.json({configured:false,method:'email-password'},{headers:privateHeaders});
-  return Response.json({error:'Login Google dinonaktifkan. Gunakan email dan password.'},{status:410,headers:privateHeaders});
- }
- if(request.method!=='POST')return Response.json({error:'Metode tidak tersedia.'},{status:405,headers:privateHeaders});
- const requestOrigin=request.headers.get('origin');
- if(!requestOrigin||requestOrigin!==url.origin||request.headers.get('sec-fetch-site')==='cross-site')
-  return Response.json({error:'Permintaan lintas situs ditolak.'},{status:403,headers:privateHeaders});
- if(request.headers.get('content-type')?.split(';')[0]!=='application/json')return Response.json({error:'Format data tidak valid.'},{status:415,headers:privateHeaders});
- const proxyKey=process.env.RAPORT_PROXY_KEY;
- if(typeof proxyKey!=='string'||proxyKey.length<32)return Response.json({error:'Layanan autentikasi belum dikonfigurasi.'},{status:503,headers:privateHeaders});
- const action=url.searchParams.get('action');if(action!=='register'&&action!=='login')return Response.json({error:'Operasi tidak tersedia.'},{status:400,headers:privateHeaders});
- let input:any;try{const raw=await request.text();if(raw.length>2048)return Response.json({error:'Permintaan terlalu besar.'},{status:413,headers:privateHeaders});input=JSON.parse(raw);}catch{return Response.json({error:'Data autentikasi tidak valid.'},{status:400,headers:privateHeaders});}
- if(typeof input.name!=='string'||typeof input.password!=='string')return Response.json({error:'Nama akun dan password wajib diisi.'},{status:400,headers:privateHeaders});
- const ownerAccounts:Record<string,string>={'lionxmumtaz':'lionxmumtaz@gmail.com','liyazsyarifuddin':'liyazsyarifuddin@gmail.com'};
- const username=input.name.trim().toLowerCase();
- const ownerEmail=ownerAccounts[username];
- if(!ownerEmail)return Response.json({error:'Nama akun ini tidak termasuk daftar pemilik yang diizinkan.'},{status:403,headers:privateHeaders});
- const previousSession=cookieValue(request,GOOGLE_COOKIE),previousPinSession=cookieValue(request,'raport_pin_session');
- const body=JSON.stringify({intent:action,name:username,email:ownerEmail,password:input.password,
-  ...(previousSession&&/^[a-f0-9]{64}$/.test(previousSession)?{previousSession}:{}),
-  ...(previousPinSession&&/^[a-f0-9]{64}$/.test(previousPinSession)?{previousPinSession}:{})});
- try{
-  const time=String(Date.now()),id=crypto.randomUUID(),signature=await signGoogleRpc('POST',backend,time,id,body,proxyKey);
-  const response=await fetch(backend,{method:'POST',body,redirect:'error',signal:AbortSignal.timeout(12000),headers:{'Content-Type':'application/json','x-raport-rpc-time':time,'x-raport-rpc-id':id,'x-raport-rpc-signature':signature}});
-  const result=await response.json() as {ok?:boolean;token?:string;error?:string;code?:string};
-  if(!response.ok||!result.ok)return Response.json({error:result.error||'Autentikasi gagal.',code:result.code},{status:response.status,headers:privateHeaders});
-  if(action==='register')return Response.json({ok:true,registered:true},{headers:privateHeaders});
-  if(typeof result.token!=='string'||!/^[a-f0-9]{64}$/.test(result.token))return Response.json({error:'Token sesi tidak valid.'},{status:502,headers:privateHeaders});
-  const out=Response.json({ok:true},{headers:privateHeaders});out.headers.append('Set-Cookie',googleSessionCookie(result.token));out.headers.append('Set-Cookie','raport_pin_session=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0');return out;
- }catch{return Response.json({error:'Backend autentikasi tidak dapat dihubungi.'},{status:502,headers:privateHeaders});}
-}
-export const GET=emailPasswordHandler;
-export const POST=emailPasswordHandler;
+// Compatibility endpoint: production uses the username/password owner service.
+
+export { GET, POST } from './owner.js';

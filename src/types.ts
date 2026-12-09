@@ -74,6 +74,8 @@ export type JenjangUnit = 'SMP' | 'SMA' | 'TMMIA';
 export interface AuthUser {
   loginMethod?: 'pin' | 'chatgpt' | 'google' | 'password';
   isSuperAdmin?: boolean;
+  username?: string;
+  requirePasswordChange?: boolean;
   email?: string;
   role: UserRole;
   name: string;

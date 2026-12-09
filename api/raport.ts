@@ -1,3 +1,5 @@
+import { createOwnerAwareBridge } from '../server/ownerBridge.js';
+import { ownerStore } from '../server/ownerVault.js';
 import { proxyClientIp, signProxyRequest, validProxyKey } from '../server/proxyClient.js';
 const backendOrigin='https://raport-pondok.abumumtaz.chatgpt.site';
 const getActions=new Set(['session','students','pin-accounts','pin-bulk-candidates','bridge-status']);
@@ -40,6 +42,6 @@ export function createRaportBridge({key,fetcher=fetch}:{key:()=>string|undefined
     }catch{return json({error:'Layanan pusat belum dapat dihubungi. Coba kembali.'},502);}
   };
 }
-const handler=createRaportBridge({key:()=>process.env.RAPORT_PROXY_KEY});
+const handler=createOwnerAwareBridge({bridge:createRaportBridge({key:()=>process.env.RAPORT_PROXY_KEY}),store:ownerStore,secret:()=>process.env.RAPORT_OWNER_SESSION_KEY??''});
 export const GET=handler;
 export const POST=handler;

@@ -3,7 +3,7 @@ import { Users, PenTool, FileText, FileSpreadsheet, BookOpen, GraduationCap, Set
 import type { AuthUser, JenjangUnit, SchoolType } from '../types';
 import { SchoolLogo } from './SchoolLogo';
 
-export type WorkspaceView = 'master' | 'guru' | 'raport' | 'rekap' | 'sikap' | 'muatan' | 'databaseGuru' | 'settings' | 'design' | 'accounts' | 'pin';
+export type WorkspaceView = 'master' | 'guru' | 'raport' | 'rekap' | 'sikap' | 'muatan' | 'databaseGuru' | 'settings' | 'design' | 'accounts' | 'pin' | 'profile';
 const features = [
   { id:'master', label:'Data santri', icon:Users, roles:['admin'] },
   { id:'guru', label:'Input nilai', icon:PenTool, roles:['admin','wali_kelas','guru'] },
@@ -15,6 +15,7 @@ const features = [
   { id:'design', label:'Desain rapor', icon:Palette, roles:['admin'] },
   { id:'settings', label:'Pengaturan rapor', icon:Settings, roles:['admin'] },
   { id:'accounts', label:'Akses akun', icon:ShieldCheck, roles:['admin'] },
+  { id:'profile', label:'Akun saya', icon:KeyRound, roles:['admin'] },
   { id:'pin', label:'Ubah PIN saya', icon:KeyRound, roles:['admin','wali_kelas','guru'] },
 ] as const;
 
@@ -30,7 +31,7 @@ interface Props {
 export function AppShell({user,activeView,onSelectView,schoolType,onSelectSchoolType,activeJenjang,onSelectJenjang,availableSchoolTypes,availableUnits,academicYear,studentCount,isSaving,onReload,onLogout,hideWhenPrinting,children}:Props) {
   const [menuOpen,setMenuOpen]=useState(false);
   const workspace=useRef<HTMLElement>(null);
-  const visibleFeatures=features.filter(item=>(item.roles as readonly string[]).includes(user.role)&&(item.id!=='pin'||user.loginMethod==='pin'));
+  const visibleFeatures=features.filter(item=>(item.roles as readonly string[]).includes(user.role)&&(item.id!=='pin'||user.loginMethod==='pin')&&(item.id!=='profile'||user.isSuperAdmin===true));
   const activeLabel=features.find(item=>item.id===activeView)?.label || 'Raport Pondok';
   const units=availableUnits ?? user.availableUnits ?? ['SMP','SMA','TMMIA'];
   const programs:SchoolType[]=availableSchoolTypes ?? ['mukim','fullday'];

@@ -29,10 +29,13 @@
   "installCommand": "npm ci --include=dev",
   "functions": {
     "api/raport.ts": {
-      "maxDuration": 30
+      "maxDuration": 60
     },
     "api/google.ts": {
-      "maxDuration": 30
+      "maxDuration": 60
+    },
+    "api/owner.ts": {
+      "maxDuration": 60
     }
   },
   "rewrites": [

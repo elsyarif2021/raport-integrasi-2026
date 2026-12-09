@@ -22,6 +22,7 @@ import { MuatanMataPelajaranView } from './components/MuatanMataPelajaranView';
 import { TeacherDatabaseView } from './components/TeacherDatabaseView';
 import { SikapView } from './components/SikapView';
 import { LoginView } from './components/LoginView';
+import { OwnerProfileView } from './components/OwnerProfileView';
 import { ChangePinView } from './components/ChangePinView';
 import { AccountAccessModal } from './components/AccountAccessModal';
 import { getSubjectsForClass, ensureStudentScoresForClass, MASTER_SUBJECTS_CATALOG } from './data/curriculumSubjects';
@@ -876,7 +877,10 @@ export default function App() {
         availableSchoolTypes={classSelection.availableSchoolTypes} availableUnits={classSelection.availableUnits}
         academicYear={config.academicYearLatin} studentCount={students.length} isSaving={isSaving}
         onReload={handleReloadStudents} onLogout={handleLogout} hideWhenPrinting={isBatchPrintOpen}>
-        {activeTab==='pin'&&currentUser.loginMethod==='pin'? (
+        {currentUser.isSuperAdmin&&currentUser.requirePasswordChange&&activeTab!=='profile'&&<div role="status" className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950"><span>Ganti password awal melalui menu Akun saya.</span><button onClick={()=>setActiveTab('profile')} className="rounded-lg bg-amber-900 px-4 py-2 font-semibold text-white">Atur akun</button></div>}
+        {activeTab==='profile'&&currentUser.isSuperAdmin? (
+          <OwnerProfileView user={currentUser} onUpdated={setCurrentUser} beforeSave={flushChanges}/>
+        ) : activeTab==='pin'&&currentUser.loginMethod==='pin'? (
           <ChangePinView name={currentUser.name} beforeChange={flushChanges} onChanged={()=>{setStudents([]);setAccessMessage('');setPersonalLink({name:currentUser.name,role:currentUser.role});setLoginNotice('PIN berhasil diubah. Silakan masuk kembali dengan PIN baru.');setCurrentUser(null);}}/>
         ) : !isAdmin && filteredClassesForUser.length === 0 ? (
           <div role="status" className="rounded-xl border border-stone-200 bg-white p-8 text-center text-stone-600">Belum ada kelas yang ditugaskan untuk fitur ini. Hubungi administrator sekolah untuk memeriksa penugasan Anda.</div>

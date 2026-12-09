@@ -1,26 +1,27 @@
-# Raport Integrasi — Vercel dan Sites
+# Raport Integrasi 2026
 
-Versi Vercel kini memakai antarmuka terbaru yang sama dengan Raport Pondok di Sites: navigasi di kiri, satu area kerja, rapor formal ringkas, akun massal dengan PIN otomatis, admin dari data guru, Excel akun, dan Ubah PIN saya.
+Aplikasi rapor Pondok Modern Al-Ghozali untuk Vercel. URL utama:
+https://raport-integrasi-2026.vercel.app/
 
-## Data dan login
+## Akses Super Admin
 
-Frontend Vercel mengakses API pusat Sites melalui `api/raport.ts`. Siswa, nilai, penugasan, akun, dan PIN memakai database Sites yang sama; perubahan tersimpan langsung untuk kedua alamat aplikasi. Backend tetap memeriksa sesi dan kewenangan pada setiap permintaan.
+Halaman utama langsung menampilkan **nama akun dan password**. Tidak ada pendaftaran publik, email wajib, Google OAuth, atau konfigurasi Google Console. Dua akun pemilik yang telah ditetapkan adalah `lionxmumtaz` dan `liyazsyarifuddin`. Password awal unik disiapkan melalui konfigurasi server; tidak ada password bawaan di source code.
 
-Guru, wali kelas, dan admin tambahan masuk menggunakan nama dan PIN yang sama dengan Sites. Link pribadi dapat dibagikan dari masing-masing alamat. Sesi browser terpisah untuk setiap domain. Super Admin menggunakan tab **Super admin** di Vercel dengan pendaftaran dan login nama, email, serta password. Google OAuth untuk Super Admin sudah dinonaktifkan. Pendaftaran dibatasi ke dua email pemilik yang telah ditetapkan: `lionxmumtaz@gmail.com` dan `liyazsyarifuddin@gmail.com`. Password di-hash PBKDF2 dan tidak disimpan sebagai teks biasa. Admin tambahan, guru, dan wali kelas tetap menggunakan akun internal dengan PIN yang dibuat atau dikelola Super Admin.
+Setelah masuk, buka **Akun saya** untuk mengganti password awal dan mengisi nama tampilan atau email kontak opsional. Email kontak tidak menentukan hak akses dan tidak dipakai untuk login. Pergantian password mencabut sesi lama; cookie browser yang sedang mengubah password diperbarui. Logout juga mencabut sesi pemilik.
 
-Pendaftaran Super Admin hanya dilakukan sekali per email yang diizinkan. Setelah terdaftar, gunakan email dan password untuk masuk. Batas 10 admin tetap berlaku; akun Super Admin kedua dihitung setelah terdaftar.
+Super Admin membuat akun guru, wali kelas, dan admin dari **Akses akun**. Mereka memakai tautan pribadi beserta nama/PIN yang ditetapkan, tanpa pendaftaran mandiri atau tab login di halaman utama.
 
-## Keamanan koneksi
+## Data dan autentikasi
 
-- API Vercel meneruskan hanya endpoint rapor yang ditentukan dan cookie sesi PIN/Google aplikasi. Header identitas ChatGPT, kredensial Vercel, serta cookie lain tidak diteruskan.
-- Perubahan data hanya menerima Origin aplikasi yang sama. Ukuran body dan tipe berkas diperiksa sebelum diteruskan.
-- `RAPORT_PROXY_KEY` adalah secret server 64 karakter heksadesimal yang sama pada Vercel dan runtime Sites. Tanda tangan HMAC dengan waktu kedaluwarsa menjaga identitas IP untuk pembatasan percobaan PIN; tanda tangan ini tidak memberikan hak akses akun.
-- PIN tetap diperiksa, di-hash, dan disimpan oleh backend Sites. Secret dan database produksi tidak dimasukkan ke repositori atau frontend.
-- OAuth Google menggunakan authorization code, PKCE S256, state dan nonce, serta validasi tanda tangan ID token Google (issuer, audience, expiry, email terverifikasi). Flow cookie dienkripsi dan kedaluwarsa 10 menit. ID token Google tidak disimpan atau dikirim ke browser.
-- Pendaftaran dan sesi Google disimpan pada tabel D1 tambahan melalui RPC HMAC dengan hash body, batas waktu, dan pencegahan replay. Cookie Google acak 256 bit bersifat HttpOnly, Secure, SameSite=Lax; database menyimpan hash token dan sesi kedaluwarsa 8 jam. Logout dan pergantian metode login mencabut sesi sebelumnya.
-- Backend Sites hanya menerima sesi Google melalui permintaan bridge yang ditandatangani. Login ChatGPT dan PIN di Sites tetap tersedia. Migrasi Google hanya menambahkan tabel, tanpa mengubah siswa, nilai, atau akun yang sudah ada.
+Data santri, nilai, penugasan, dan PIN tetap berada pada layanan data yang sudah dipakai aplikasi. Folder `sites/` dan publikasi Sites tidak diubah oleh perbaikan autentikasi Vercel ini.
 
-## Pengembangan dan deployment
+Akun pemilik disimpan permanen sebagai dokumen terenkripsi di tabel `raport_owner_vault` pada proyek Supabase **Raport Integrasi Pondok**. Tabel mengaktifkan RLS dan menolak akses langsung `anon`/`authenticated`. Edge Function hanya menerima permintaan server yang ditandatangani Ed25519, dengan issuer/audience dan masa berlaku 30 detik; penulisan memakai versi untuk mencegah perubahan saling menimpa. Tidak ada service-role key di Vercel atau browser.
+
+Password memakai PBKDF2 SHA-256, salt acak per akun, dan 210.000 iterasi. Sepuluh percobaan per akun dalam 15 menit dibatasi oleh pencacah persisten. Sesi pemilik terenkripsi, terikat domain, kedaluwarsa 8 jam, dan memakai cookie HttpOnly/Secure/SameSite. Versi sesi diperiksa dari penyimpanan pada setiap permintaan.
+
+Sesudah password pemilik diverifikasi, server menukar identitas pemilik melalui RPC HMAC layanan data yang telah ada. Field email di protokol lama hanya merupakan ID kompatibilitas akun lama, terpisah dari email kontak dan tanpa verifikasi/provider email. Token layanan data hanya berada di dalam cookie pemilik terenkripsi. Browser tidak dapat menyerahkan cookie Google mentah untuk mendapatkan akses pemilik.
+
+## Pengembangan
 
 Gunakan Node.js 24:
 
@@ -31,8 +32,8 @@ npm test
 npm run build
 ```
 
-`npm run dev` menjalankan frontend Vite. Build menghasilkan `dist/`. Vercel menggunakan `vercel.json` di root dengan install command eksplisit, output `dist`, dan fungsi `api/raport.ts`.
+Konfigurasi server mengikuti `.env.example`; jangan gunakan awalan `VITE_` untuk secret. Kunci privat Ed25519 harus cocok dengan kunci publik Edge Function. Deploy skema `supabase/owner-vault.sql` dan function `raport-owner-vault` pada proyek yang dituju sebelum menerbitkan Vercel. `verify_jwt=false` hanya berlaku untuk fungsi tersebut karena ia memverifikasi tanda tangan aplikasi sendiri sebelum mengakses database.
 
-Set `RAPORT_PROXY_KEY` pada environment Production Vercel dan runtime Sites, lalu deploy kedua layanan. Jangan mengganti key hanya di salah satu sisi. `GET /api/raport?action=bridge-status` memeriksa koneksi bertanda tangan tanpa menampilkan data akun. Browser tidak memerlukan akses langsung lintas domain.
+`GET /api/owner?action=status` melaporkan metode login dan status konfigurasi tanpa data akun. `GET /api/raport?action=bridge-status` memeriksa koneksi data. Route `/api/google` tetap tersedia sebagai alias kompatibilitas ke autentikasi username/password; OAuth tidak diaktifkan.
 
-Pengujian memakai data sintetis dan menjalankan alur PIN terhadap API bersama. Pengujian ZIP santri asli bersifat opsional bila fixture privat tidak tersedia. Tidak ada bypass login pengembangan.
+Pengujian menggunakan data sintetis. Jangan memasukkan password awal, secret, cookie browser, atau data santri produksi ke repositori.
