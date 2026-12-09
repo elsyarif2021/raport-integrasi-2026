@@ -1,5 +1,5 @@
-import { Subject } from '../types.js';
-import { getSmpMukimRekapSubjects } from './smpMukimRekap';
+import type { Subject } from '../types.js';
+import { getSmpMukimRekapSubjects } from './smpMukimRekap.js';
 
 export interface CurriculumDefinition {
   key: string;
