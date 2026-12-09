@@ -1,3 +1,4 @@
+import {mergeMissingClasses} from './utils/classCatalog';
 import { getSession, getStudents, logout, saveChanges, importLegacyZip, previewLoginLink, getLinkedSession, previewPinLink, getPinLinkedSession, RaportApiError, type LoginLinkPreview, type StudentChange } from './services/raportApi';
 import { readLoginLinkToken, readPinLinkSlug } from './utils/loginLink';
 /**
@@ -116,7 +117,7 @@ export default function App() {
         ) {
           return INITIAL_CLASSES;
         }
-        return parsed;
+        return mergeMissingClasses(parsed, INITIAL_CLASSES);
       }
     } catch {
       // ignore

@@ -14,3 +14,14 @@ test('SMP Mukim report and grading defaults use the uploaded recap for all 19 cl
   }
   assert.ok(getDefaultSubjectsForClass('vii-3-fd-pi').some(s=>s.nameId==='Tahfiz'));
 });
+
+import {mergeMissingClasses} from '../src/utils/classCatalog';
+test('existing devices gain the three recap classes while retaining saved class settings',()=>{
+  const old=INITIAL_CLASSES.filter(c=>!['1c','1f','2g'].includes(c.id)).map(c=>({...c,...(c.id==='1b'?{waliKelasName:'Wali tersimpan'}:{})}));
+  const merged=mergeMissingClasses(old,INITIAL_CLASSES);
+  assert.equal(merged.find(c=>c.id==='1b')?.waliKelasName,'Wali tersimpan');
+  assert.equal(merged.filter(c=>['1c','1f','2g'].includes(c.id)).length,3);
+  assert.equal(new Set(merged.map(c=>c.id)).size,merged.length);
+  assert.ok(merged.findIndex(c=>c.id==='1c')<merged.findIndex(c=>c.id==='1d'));
+  assert.equal(old.some(c=>c.id==='1c'),false);
+});
