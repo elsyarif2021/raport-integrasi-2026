@@ -2,8 +2,8 @@ import { createOwnerAwareBridge } from '../server/ownerBridge.js';
 import { ownerStore } from '../server/ownerVault.js';
 import { proxyClientIp, signProxyRequest, validProxyKey } from '../server/proxyClient.js';
 const backendOrigin='https://raport-pondok.abumumtaz.chatgpt.site';
-const getActions=new Set(['session','students','pin-accounts','pin-bulk-candidates','bridge-status']);
-const postActions=new Set(['pin-login','pin-preview','pin-link-session','logout','pin-change','pin-accounts','pin-bulk-create','save','import-zip']);
+const getActions=new Set(['session','students','pin-accounts','pin-bulk-candidates','bridge-status','master-data']);
+const postActions=new Set(['pin-login','pin-preview','pin-link-session','logout','pin-change','pin-accounts','pin-bulk-create','save','import-zip','master-data']);
 const json=(value:unknown,status=200)=>Response.json(value,{status,headers:{'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}});
 export function createRaportBridge({key,fetcher=fetch}:{key:()=>string|undefined;fetcher?:typeof fetch}) {
   return async(request:Request):Promise<Response>=>{
