@@ -17,6 +17,14 @@ export const INITIAL_CLASSES: ClassItem[] = [
     level: '1',
   },
   {
+    id: '1c',
+    nameLatin: '1C',
+    nameAr: 'الأوّل - C',
+    waliKelasName: '',
+    level: '1',
+    schoolType: 'mukim',
+  },
+  {
     id: '1d',
     nameLatin: '1D (1 D Tahfiz Putra)',
     nameAr: 'الأوّل - D تحفيظ (بنين)',
@@ -29,6 +37,14 @@ export const INITIAL_CLASSES: ClassItem[] = [
     nameAr: 'الأوّل - E (بنين)',
     waliKelasName: 'TONI, S.Pd.',
     level: '1',
+  },
+  {
+    id: '1f',
+    nameLatin: '1F',
+    nameAr: 'الأوّل - F',
+    waliKelasName: '',
+    level: '1',
+    schoolType: 'mukim',
   },
   // Kelas 2 SMP
   {
@@ -72,6 +88,14 @@ export const INITIAL_CLASSES: ClassItem[] = [
     nameAr: 'الثاني - F (بنين)',
     waliKelasName: 'ABDUL FATTAH AZZAM',
     level: '2',
+  },
+  {
+    id: '2g',
+    nameLatin: '2G',
+    nameAr: 'الثاني - G',
+    waliKelasName: '',
+    level: '2',
+    schoolType: 'mukim',
   },
   // Kelas 3 SMP (Data Resmi 145 Siswa)
   {

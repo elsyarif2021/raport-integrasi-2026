@@ -1,4 +1,5 @@
 import { Subject } from '../types.js';
+import { getSmpMukimRekapSubjects } from './smpMukimRekap';
 
 export interface CurriculumDefinition {
   key: string;
@@ -1389,6 +1390,8 @@ export function getCurriculumKeyForClass(classId: string = '1a'): string {
  * in the official sequence and with correct Arabic translations, categories, and KKM.
  */
 export function getDefaultSubjectsForClass(classId: string = '1a'): Subject[] {
+  const rekap=getSmpMukimRekapSubjects(classId);
+  if(rekap)return rekap;
   const currKey = getCurriculumKeyForClass(classId);
   const def = CURRICULUM_LOOKUP[currKey] || CURRICULUM_LOOKUP['1'];
 
