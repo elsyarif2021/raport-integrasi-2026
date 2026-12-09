@@ -905,7 +905,7 @@ export default function App() {
         ) : activeTab === 'design' && isAdmin ? (
           <ReportDesignModal embedded isOpen onClose={() => setActiveTab('raport')} currentConfig={designConfig} onSaveConfig={handleSaveDesignConfig} />
         ) : activeTab === 'accounts' && isAdmin ? (
-          <AccountAccessModal embedded onClose={() => setActiveTab('raport')} />
+          <AccountAccessModal embedded isSuperAdmin={currentUser.isSuperAdmin===true} onClose={() => setActiveTab('raport')} />
         ) : activeTab === 'master' ? (
           /* View 0: Data Master Siswa */
           <DataMasterView

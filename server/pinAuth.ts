@@ -90,14 +90,22 @@ export async function listPinAccounts(db:D1Database,currentId?:string) {
   const rows=await db.prepare('SELECT id,name,role,slug FROM raport_pin_accounts ORDER BY name').all<Pick<PinAccount,'id'|'name'|'role'|'slug'>>();
   return {accounts:rows.results.map(row=>({...row,path:'/#masuk='+row.slug,isSelf:row.id===currentId})),adminCount:await getAdminCount(db),maxAdmins:MAX_ADMINS};
 }
-export async function savePinAccount(db:D1Database,input:Record<string,unknown>,currentId?:string,bulkKey?:string) {
+function protectAdministratorTarget(db:D1Database,id:string,allowed:boolean,commands:D1PreparedStatement[]){
+  if(allowed)return commands;
+  const guard=crypto.randomUUID();
+  return [db.prepare('INSERT INTO raport_write_guards (id,valid) VALUES (?,CASE WHEN NOT EXISTS(SELECT 1 FROM raport_pin_accounts WHERE id=? AND role=?) THEN 1 ELSE 0 END)').bind(guard,id,'admin'),...commands,db.prepare('DELETE FROM raport_write_guards WHERE id=?').bind(guard)];
+}
+const administratorDenied=()=>new PinAuthError(403,'Hanya Super Admin yang dapat mengelola akun Administrator.');
+export async function savePinAccount(db:D1Database,input:Record<string,unknown>,currentId?:string,bulkKey?:string,canManageAdministrators=false) {
   const id=typeof input.id==='string'?input.id:crypto.randomUUID();
   if(!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(id))throw new PinAuthError(400,'ID akun tidak valid.');
   const previous=await db.prepare('SELECT id,name,role,login_name,slug,pin_hash,pin_salt,pin_fingerprint FROM raport_pin_accounts WHERE id=?').bind(id).first<PinAccount>();
   if(input.id && !previous)throw new PinAuthError(404,'Akun tidak ditemukan.');
+  if(!canManageAdministrators&&(previous?.role==='admin'||input.role==='admin'))throw administratorDenied();
   if(input.revoke===true) {
     if(id===currentId)throw new PinAuthError(403,'Akun admin yang sedang digunakan tidak dapat dinonaktifkan sendiri.');
-    await db.batch([db.prepare('DELETE FROM raport_pin_sessions WHERE account_id=?').bind(id),db.prepare('DELETE FROM raport_pin_accounts WHERE id=?').bind(id)]);
+    try{await db.batch(protectAdministratorTarget(db,id,canManageAdministrators,[db.prepare('DELETE FROM raport_pin_sessions WHERE account_id=?').bind(id),db.prepare('DELETE FROM raport_pin_accounts WHERE id=?').bind(id)]));}
+    catch(error){if(String(error).includes('raport_write_conflict'))throw new PinAuthError(409,'Peran akun baru saja berubah. Muat ulang sebelum mengelola akun.');throw error;}
     return {ok:true};
   }
   const role=input.role as UserRole;
@@ -121,8 +129,9 @@ export async function savePinAccount(db:D1Database,input:Record<string,unknown>,
     db.prepare('DELETE FROM raport_pin_sessions WHERE account_id=?').bind(id),
     db.prepare('DELETE FROM raport_pin_attempts WHERE bucket=?').bind(bucket),
   ];
-  try {await writeWithAdminLimit(db,'pin',id,role,commands);}
+  try {await writeWithAdminLimit(db,'pin',id,role,protectAdministratorTarget(db,id,canManageAdministrators,commands));}
   catch(error) {
+    if(String(error).includes('raport_write_conflict'))throw new PinAuthError(409,'Peran akun baru saja berubah. Muat ulang sebelum mengelola akun.');
     if(String(error).includes('raport_pin_accounts.pin_fingerprint'))throw new PinAuthError(409,'PIN sudah digunakan akun lain. Pilih PIN berbeda.');
     if(String(error).includes('raport_pin_accounts.login_name'))throw new PinAuthError(409,'Nama ini sudah memiliki akun.');
     throw error;
@@ -131,12 +140,16 @@ export async function savePinAccount(db:D1Database,input:Record<string,unknown>,
 }
 
 // Administrative creation/reset always uses an application-generated PIN.
-export async function saveAutomaticPinAccount(db:D1Database,input:Record<string,unknown>,currentId?:string,bulkKey?:string) {
+export async function saveAutomaticPinAccount(db:D1Database,input:Record<string,unknown>,currentId?:string,bulkKey?:string,canManageAdministrators=false) {
   if(Object.hasOwn(input,'pin'))throw new PinAuthError(400,'PIN awal dibuat otomatis oleh aplikasi.');
-  if(input.revoke===true)return savePinAccount(db,input,currentId,bulkKey);
+  if(!canManageAdministrators){
+    if(input.role==='admin')throw administratorDenied();
+    if(typeof input.id==='string'){const target=await db.prepare('SELECT role FROM raport_pin_accounts WHERE id=?').bind(input.id).first<{role:UserRole}>();if(target?.role==='admin')throw administratorDenied();}
+  }
+  if(input.revoke===true)return savePinAccount(db,input,currentId,bulkKey,canManageAdministrators);
   validatePinIdentity(input.name,input.role);
   if(input.role==='admin')validatePinIdentity(input.name,'guru');
-  if(input.id&&input.resetPin!==true)return savePinAccount(db,input,currentId,bulkKey);
+  if(input.id&&input.resetPin!==true)return savePinAccount(db,input,currentId,bulkKey,canManageAdministrators);
   if(input.id&&input.id===currentId)throw new PinAuthError(403,'Gunakan menu Ubah PIN saya untuk mengganti PIN sendiri.');
   if(!validBulkKey(bulkKey))throw new PinAuthError(503,'Layanan PIN sedang dikonfigurasi. Coba kembali nanti.');
   const previous=input.id?await db.prepare('SELECT pin_hash,pin_salt FROM raport_pin_accounts WHERE id=?').bind(input.id).first<{pin_hash:string;pin_salt:string}>():null;
@@ -145,7 +158,7 @@ export async function saveAutomaticPinAccount(db:D1Database,input:Record<string,
     if(previous&&equalHash(await hashPin(pin,previous.pin_salt),previous.pin_hash))continue;
     try {
       await assertUniquePin(db,pin,bulkKey,typeof input.id==='string'?input.id:'');
-      return {...await savePinAccount(db,{...input,pin},currentId,bulkKey),pin};
+      return {...await savePinAccount(db,{...input,pin},currentId,bulkKey,canManageAdministrators),pin};
     }catch(error){if(!(error instanceof PinAuthError&&error.status===409&&error.message.startsWith('PIN sudah digunakan')))throw error;}
   }
   throw new PinAuthError(503,'PIN unik belum berhasil dibuat. Coba kembali.');

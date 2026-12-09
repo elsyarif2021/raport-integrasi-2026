@@ -39,7 +39,7 @@ export const logout = async (method?: AuthUser['loginMethod']) => {
 export interface SchoolMember { email: string; name: string; role: 'admin' | 'guru' | 'wali_kelas'; hasLoginLink?: boolean }
 export interface LoginLinkPreview { name: string; role: 'guru' | 'wali_kelas' | 'admin' }
 export interface PinAccount { id:string; name:string; role:SchoolMember['role']; slug:string; path:string; isSelf?:boolean }
-export const getPinAccounts=()=>request<{accounts:PinAccount[];adminCount:number;maxAdmins:number}>('pin-accounts');
+export const getPinAccounts=()=>request<{accounts:PinAccount[];adminCount:number;maxAdmins:number;canManageAdministrators:boolean}>('pin-accounts');
 export const savePinAccount=(account:{id?:string;name:string;role:SchoolMember['role'];resetPin?:boolean})=>request<{account:PinAccount;pin?:string}>('pin-accounts',account);
 export const changeOwnPin=(oldPin:string,newPin:string,confirmPin:string)=>request<{ok:true}>('pin-change',{oldPin,newPin,confirmPin});
 export const revokePinAccount=(id:string)=>request('pin-accounts',{id,revoke:true});

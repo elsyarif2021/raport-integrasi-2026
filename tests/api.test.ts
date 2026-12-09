@@ -64,7 +64,7 @@ async function call(db:SqliteD1,action:string,identity:Identity|null=owner,body?
 }
 // Seed pre-existing/manual-PIN fixtures to verify compatibility with older deployments.
 async function legacyPin(db:SqliteD1,input:Record<string,unknown>) {
-  try{return {status:200,data:await savePinAccount(db.environment().DB,input,undefined,db.bulkKey) as any};}
+  try{return {status:200,data:await savePinAccount(db.environment().DB,input,undefined,db.bulkKey,true) as any};}
   catch(error){if(error instanceof PinAuthError)return {status:error.status,data:{error:error.message}};throw error;}
 }
 function student(id:string,classId='1a'):StudentRecord {return {id,no:1,classId,name:'Santri Uji '+id,nisn:'1234567890',scores:{},keterangan:''};}
@@ -618,4 +618,73 @@ test('promoting existing teachers is atomic and shares the ten-admin cap',async(
   assert.equal((await call(db,'pin-bulk-create',owner,{operationId:crypto.randomUUID(),mode:'admin',entries:entries.slice(1)})).status,409);
   assert.equal((await call(db,'pin-accounts')).data.adminCount,10);
   db.sql.close();
+});
+
+function regularAdministrator(db:SqliteD1){
+  const identity={id:'regular-administrator',email:'operator@school.test'};
+  db.sql.prepare("INSERT INTO raport_members(user_id,email,name,role) VALUES(?,?,?,'admin')").run(identity.id,identity.email,'Operator Rapor');
+  return identity;
+}
+
+test('Super Admin is a trusted identity while ordinary administrators retain academic access',async()=>{
+  const db=new SqliteD1(),operator=regularAdministrator(db);
+  assert.equal((await call(db,'session')).data.user.isSuperAdmin,true);
+  const session=await call(db,'session',operator);
+  assert.equal(session.data.user.role,'admin');assert.equal(session.data.user.isSuperAdmin,false);
+  await addStudent(db,student('rbac_student'));
+  assert.equal((await call(db,'students',operator)).status,200);
+  assert.equal((await call(db,'save',operator,{changes:[{kind:'identity',id:'rbac_student',name:'Santri Diperbarui Administrator'},{kind:'score',id:'rbac_student',subjectId:'matematika',value:88}]})).status,200);
+  assert.equal(JSON.parse(db.sql.prepare("SELECT record FROM raport_students WHERE id='rbac_student'").get()!.record as string).scores.matematika,88);
+  const capability=await call(db,'pin-accounts',operator);
+  assert.equal(capability.data.canManageAdministrators,false);
+  assert.equal((await call(db,'pin-accounts')).data.canManageAdministrators,true);
+});
+
+test('only Super Admin can grant, reset, demote or revoke Administrator accounts',async()=>{
+  const db=new SqliteD1();db.bulkKey='ab'.repeat(32);const operator=regularAdministrator(db);
+  const candidates=(await call(db,'pin-bulk-candidates')).data.candidates;
+  const target=await call(db,'pin-accounts',owner,{name:candidates[0].name,role:'admin'});
+  assert.equal(target.status,200);const id=target.data.account.id;
+  const before=db.sql.prepare('SELECT role,pin_hash,pin_salt FROM raport_pin_accounts WHERE id=?').get(id);
+  for(const payload of [
+    {name:candidates[1].name,role:'admin',isSuperAdmin:true},
+    {id,name:candidates[0].name,role:'guru'},
+    {id,name:candidates[0].name,role:'admin',resetPin:true},
+    {id,revoke:true},
+  ])assert.equal((await call(db,'pin-accounts',operator,payload)).status,403);
+  const bulk={operationId:crypto.randomUUID(),mode:'admin',entries:[{name:candidates[1].name,role:'admin'}],isSuperAdmin:true};
+  assert.equal((await call(db,'pin-bulk-create',operator,bulk)).status,403);
+  assert.equal((await call(db,'pin-bulk-create',operator,{...bulk,mode:'staff'})).status,403);
+  assert.equal((await call(db,'members',operator)).status,403);
+  assert.equal((await call(db,'members',operator,{name:candidates[1].name,email:'owner-copy@school.test',role:'admin'})).status,403);
+  assert.equal((await call(db,'login-links',operator,{email:owner.email})).status,403);
+  assert.deepEqual(db.sql.prepare('SELECT role,pin_hash,pin_salt FROM raport_pin_accounts WHERE id=?').get(id),before);
+  assert.equal((await call(db,'pin-accounts',operator)).data.accounts.some((item:any)=>item.id===id),false);
+  assert.ok((await call(db,'pin-accounts')).data.accounts.some((item:any)=>item.id===id));
+  assert.equal((await call(db,'pin-accounts',owner,{id,name:candidates[0].name,role:'admin',resetPin:true})).status,200);
+  assert.equal((await call(db,'pin-accounts',owner,{id,revoke:true})).status,200);
+});
+
+test('ordinary administrators can still create and reset staff accounts and create staff in bulk',async()=>{
+  const db=new SqliteD1();db.bulkKey='cd'.repeat(32);const operator=regularAdministrator(db);
+  const candidates=(await call(db,'pin-bulk-candidates',operator)).data.candidates;
+  const first=await call(db,'pin-accounts',operator,{name:candidates[0].name,role:candidates[0].role});
+  assert.equal(first.status,200);assert.match(first.data.pin,/^\d{8}$/);
+  assert.equal((await call(db,'pin-accounts',operator,{id:first.data.account.id,name:candidates[0].name,role:candidates[0].role,resetPin:true})).status,200);
+  const bulk=await call(db,'pin-bulk-create',operator,{operationId:crypto.randomUUID(),mode:'staff',entries:[{name:candidates[1].name,role:candidates[1].role}]});
+  assert.equal(bulk.status,200);assert.equal(bulk.data.created.length,1);
+});
+
+test('a concurrent promotion cannot be overwritten or deleted by an ordinary administrator',async()=>{
+  for(const revoke of [false,true]){
+    const db=new SqliteD1(),operator=regularAdministrator(db);
+    const seeded=await legacyPin(db,{name:teacherName,role:'guru',pin:'50719382'});
+    assert.equal(seeded.status,200);const id=seeded.data.account.id;
+    const before=db.sql.prepare('SELECT name,pin_hash FROM raport_pin_accounts WHERE id=?').get(id);
+    db.beforeWrite=()=>db.sql.prepare("UPDATE raport_pin_accounts SET role='admin' WHERE id=?").run(id);
+    const result=await call(db,'pin-accounts',operator,revoke?{id,revoke:true}:{id,name:teacherName,role:'guru'});
+    assert.equal(result.status,409);
+    const row=db.sql.prepare('SELECT name,role,pin_hash FROM raport_pin_accounts WHERE id=?').get(id)!;
+    assert.equal(row.role,'admin');assert.equal(row.name,before!.name);assert.equal(row.pin_hash,before!.pin_hash);
+  }
 });

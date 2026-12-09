@@ -8,15 +8,16 @@ const roles={guru:'Guru',wali_kelas:'Wali kelas',admin:'Administrator'};
 const pendingKey='raport_pin_bulk_pending_v1';
 interface Job {chunks:PinBulkChunk[];total:number}
 const emptyResult=():PinBulkResult=>({created:[],skipped:[]});
-function storedJob():Job|null {
+function storedJob(canManageAdministrators:boolean):Job|null {
   try {
     const parsed=JSON.parse(sessionStorage.getItem(pendingKey)||'null');
     if(!parsed||!Array.isArray(parsed.chunks)||parsed.chunks.length<1||parsed.chunks.length>100)return null;
     const valid=parsed.chunks.every((chunk:PinBulkChunk)=>typeof chunk.operationId==='string'&&/^[a-f0-9-]{36}$/.test(chunk.operationId)&&['staff','admin'].includes(chunk.mode)&&Array.isArray(chunk.entries)&&chunk.entries.length>0&&chunk.entries.length<=5&&chunk.entries.every(entry=>typeof entry.name==='string'&&entry.name.length<=200&&['guru','wali_kelas','admin'].includes(entry.role)));
+    if(!canManageAdministrators&&parsed.chunks.some((chunk:PinBulkChunk)=>chunk.mode==='admin'||chunk.entries.some(entry=>entry.role==='admin')))return null;
     return valid&&parsed.total===parsed.chunks.reduce((total:number,chunk:PinBulkChunk)=>total+chunk.entries.length,0)?parsed:null;
   }catch{return null;}
 }
-export function PinBulkAccounts({adminCount,maxAdmins,onCreated}:{adminCount:number;maxAdmins:number;onCreated:()=>Promise<void>}) {
+export function PinBulkAccounts({adminCount,maxAdmins,canManageAdministrators=false,onCreated}:{adminCount:number;maxAdmins:number;canManageAdministrators?:boolean;onCreated:()=>Promise<void>}) {
   const [candidates,setCandidates]=useState<PinBulkCandidate[]>([]);
   const [selected,setSelected]=useState<Set<string>>(new Set());
   const [group,setGroup]=useState<'staff'|'guru'|'wali_kelas'|'admin'>('staff');
@@ -26,7 +27,7 @@ export function PinBulkAccounts({adminCount,maxAdmins,onCreated}:{adminCount:num
   const [busy,setBusy]=useState(false);
   const [exporting,setExporting]=useState(false);
   const [error,setError]=useState('');
-  const [job,setJob]=useState<Job|null>(storedJob);
+  const [job,setJob]=useState<Job|null>(()=>storedJob(canManageAdministrators));
   const [progress,setProgress]=useState(0);
   const [complete,setComplete]=useState(false);
   const [results,setResults]=useState<PinBulkResult>(emptyResult);
@@ -45,10 +46,12 @@ export function PinBulkAccounts({adminCount,maxAdmins,onCreated}:{adminCount:num
   const eligible=(row:PinBulkCandidate)=>group==='admin'?row.accountRole!=='admin':!row.exists;
   const chosen=candidates.filter(row=>(group==='staff'||group==='admin'||row.role===group)&&eligible(row)&&selected.has(row.name));
   function chooseGroup(value:typeof group) {
+    if(value==='admin'&&!canManageAdministrators)return;
     setGroup(value);setQuery('');setSelected(new Set(value==='admin'?[]:candidates.filter(row=>!row.exists).map(row=>row.name)));
   }
   function toggle(name:string) {setSelected(previous=>{const next=new Set(previous);next.has(name)?next.delete(name):next.add(name);return next;});}
   async function run(current:Job) {
+    if(!canManageAdministrators&&current.chunks.some(chunk=>chunk.mode==='admin'||chunk.entries.some(entry=>entry.role==='admin'))){setError('Pengelolaan akun Administrator khusus Super Admin.');return;}
     setBusy(true);setError('');setComplete(false);setProgress(0);setResults(emptyResult());
     const gathered=emptyResult();
     try {
@@ -67,6 +70,7 @@ export function PinBulkAccounts({adminCount,maxAdmins,onCreated}:{adminCount:num
   }
   async function start() {
     setError('');
+    if(group==='admin'&&!canManageAdministrators){setError('Pengelolaan akun Administrator khusus Super Admin.');return;}
     if(group==='admin'&&chosen.length>maxAdmins-adminCount){setError(`Tersedia ${Math.max(0,maxAdmins-adminCount)} slot admin. Kurangi guru yang dipilih.`);return;}
     const entries=chosen.map(row=>({name:row.name,role:group==='admin'?'admin' as const:row.role}));
     if(!entries.length){setError('Pilih minimal satu akun baru.');return;}
@@ -84,7 +88,7 @@ export function PinBulkAccounts({adminCount,maxAdmins,onCreated}:{adminCount:num
   return <section aria-label="Pembuatan akun massal" className="space-y-4 rounded-xl border border-emerald-200 bg-white p-4 sm:p-5">
     <div><h3 className="flex items-center gap-2 text-lg font-bold"><Users size={20} className="text-emerald-700"/>Buat akun massal</h3><p className="mt-1 text-sm text-slate-600">PIN acak 8 digit dibuat otomatis dan berbeda untuk setiap akun baru. Akun lama tetap memakai PIN yang sama.</p></div>
     {!job?<>
-      <label className="block text-sm font-semibold">Daftar akun<select value={group} disabled={loading} onChange={event=>chooseGroup(event.target.value as typeof group)} className="mt-1.5 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-base"><option value="staff">Semua guru & wali kelas</option><option value="guru">Guru</option><option value="wali_kelas">Wali kelas</option><option value="admin">Administrator</option></select></label>
+      <label className="block text-sm font-semibold">Daftar akun<select value={group} disabled={loading} onChange={event=>chooseGroup(event.target.value as typeof group)} className="mt-1.5 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-base"><option value="staff">Semua guru & wali kelas</option><option value="guru">Guru</option><option value="wali_kelas">Wali kelas</option>{canManageAdministrators&&<option value="admin">Administrator</option>}</select></label>
       {group==='admin'&&<p className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-950">Pilih admin dari data guru. Akun guru yang sudah ada memakai PIN dan link yang sama, lalu masuk ulang untuk mengaktifkan peran admin. Akun baru mendapat PIN otomatis.</p>}
       {loading?<p role="status" className="text-sm text-slate-500">Memuat master penugasan…</p>:<>
         <label className="block text-sm font-semibold">Cari guru<input type="search" value={query} onChange={event=>setQuery(event.target.value)} placeholder="Ketik nama guru" className="mt-1.5 block w-full rounded-lg border border-slate-300 px-3 py-2.5 text-base"/></label>

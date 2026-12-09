@@ -9,7 +9,7 @@ import { DAFTAR_WALI_KELAS } from '../data/waliKelasDatabase';
 const teacherNames = [...new Set([...ALL_TEACHER_ASSIGNMENTS.map(x=>x.teacherName),...DAFTAR_WALI_KELAS.map(x=>x.waliName)])].filter(Boolean).sort();
 const roleLabel = { admin:'Administrator', guru:'Guru', wali_kelas:'Wali Kelas' };
 const emptyForm: SchoolMember = {email:'',name:'',role:'guru'};
-export function AccountAccessModal({ onClose, embedded = false }: { onClose:()=>void; embedded?:boolean }) {
+export function AccountAccessModal({ onClose, embedded = false, isSuperAdmin = false }: { onClose:()=>void; embedded?:boolean; isSuperAdmin?:boolean }) {
   const [pinRevision,setPinRevision] = useState(0);
   const [members,setMembers] = useState<SchoolMember[]>([]);
   const [ownerEmail,setOwnerEmail] = useState('');
@@ -18,7 +18,7 @@ export function AccountAccessModal({ onClose, embedded = false }: { onClose:()=>
   const [message,setMessage] = useState('');
   const [error,setError] = useState('');
   const [generatedLink,setGeneratedLink] = useState<{email:string;name:string;url:string}|null>(null);
-  const refresh = async()=> {if(usesSharedBackend){setPinRevision(value=>value+1);return;}const data=await getMembers();setMembers(data.members);setOwnerEmail(data.ownerEmail);setPinRevision(value=>value+1);};
+  const refresh = async()=> {if(usesSharedBackend||!isSuperAdmin){setPinRevision(value=>value+1);return;}const data=await getMembers();setMembers(data.members);setOwnerEmail(data.ownerEmail);setPinRevision(value=>value+1);};
   useEffect(()=>{refresh().catch(e=>setError(e.message));},[]);
   useEffect(()=>{const onKey=(event:KeyboardEvent)=>{if(event.key==='Escape')onClose();};window.addEventListener('keydown',onKey);return()=>window.removeEventListener('keydown',onKey);},[onClose]);
   async function makeLink(member: SchoolMember) {
@@ -67,7 +67,7 @@ export function AccountAccessModal({ onClose, embedded = false }: { onClose:()=>
       <div className="sticky top-0 bg-white border-b border-slate-200 p-5 flex justify-between items-center z-10"><h2 id="account-access-title" className="font-bold text-xl flex items-center gap-2"><ShieldCheck className="text-emerald-700"/>Ruang Administrator</h2><button onClick={onClose} aria-label="Tutup pengaturan akses" className="p-2 rounded-lg hover:bg-slate-100"><X size={22}/></button></div>
       <div className="p-5 sm:p-6">
         <PinAccountManager revision={pinRevision}/>
-        {!usesSharedBackend&&<details className="mt-6 rounded-xl border border-slate-200 p-4"><summary className="cursor-pointer text-sm font-semibold text-slate-600">Akses melalui akun ChatGPT</summary><div className="mt-4">
+        {!usesSharedBackend&&isSuperAdmin&&<details className="mt-6 rounded-xl border border-slate-200 p-4"><summary className="cursor-pointer text-sm font-semibold text-slate-600">Akses melalui akun ChatGPT</summary><div className="mt-4">
         <p className="text-sm text-slate-600 mb-4">Kelola akun pemilik dan akses ChatGPT yang sudah terdaftar.</p>
         <form onSubmit={submit} className="grid sm:grid-cols-2 gap-4 bg-slate-50 rounded-xl border border-slate-200 p-4">
           <label className="text-sm font-semibold">Email ChatGPT<input required type="email" autoComplete="off" maxLength={254} value={form.email} onChange={e=>setForm({...form,email:e.target.value})} className="block mt-1.5 w-full border border-slate-300 rounded-lg px-3 py-2.5 bg-white text-base"/></label>

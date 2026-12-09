@@ -8,6 +8,7 @@ import type { AuthUser, JenjangUnit, UserRole } from '../src/types.js';
 export interface AccountIdentity {
   name: string;
   role: UserRole;
+  isSuperAdmin?: boolean;
 }
 
 const units: JenjangUnit[] = ['SMP', 'SMA', 'TMMIA'];
@@ -29,7 +30,7 @@ function getAssignments() {
   return assignments;
 }
 
-export function permissions({ name, role }: AccountIdentity) {
+export function permissions({ name, role, isSuperAdmin }: AccountIdentity) {
   const normalized = normalizeTeacherName(name);
   const homerooms = role === 'wali_kelas' ? DAFTAR_WALI_KELAS.filter((entry) =>
     normalized && normalizeTeacherName(entry.waliName) === normalized &&
@@ -52,7 +53,7 @@ export function permissions({ name, role }: AccountIdentity) {
     classId, homeroomClassIds.includes(classId) ? [...(getAssignments().get(classId)?.keys() || [])] : [...subjects],
   ]));
   const user: AuthUser = {
-    name, role, assignedClassIdsByUnit, editableSubjectsByClass,
+    name, role, isSuperAdmin:role==='admin'&&isSuperAdmin===true, assignedClassIdsByUnit, editableSubjectsByClass,
     availableUnits: role === 'admin' ? units : units.filter((unit) => assignedClassIdsByUnit[unit].length),
     assignedClassIds: [...subjectIdsByClass.keys()],
     homeroomClassIds,

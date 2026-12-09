@@ -1,3 +1,4 @@
+import {accountRoleLabel} from '../utils/accountPermissions';
 import React, { useState, useRef, useMemo } from 'react';
 import { ClassItem, Subject, CalculatedStudent, AuthUser, JenjangUnit } from '../types';
 import { toEasternArabicNumerals, numberToArabicWords } from '../utils/arabicNumbers';
@@ -525,7 +526,7 @@ export const TeacherGradingView: React.FC<TeacherGradingViewProps> = ({
             </span>
           </div>
           <span className="text-[11px] text-stone-500 font-medium">
-            {currentUser ? `${currentUser.name} (${currentUser.role === 'guru' ? 'Guru' : currentUser.role === 'wali_kelas' ? 'Wali Kelas' : 'Admin'})` : ''}
+            {currentUser ? `${currentUser.name} (${accountRoleLabel(currentUser)})` : ''}
           </span>
         </div>
 

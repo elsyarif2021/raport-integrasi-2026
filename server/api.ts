@@ -1,3 +1,4 @@
+import {canManageAdministratorAccounts} from '../src/utils/accountPermissions.js';
 import { classes, permissions, type AccountIdentity } from './access';
 import type { StudentRecord, UserRole } from '../src/types';
 import { readLegacyZip } from './legacyImport';
@@ -36,7 +37,7 @@ async function memberFor(request: Request, db: D1Database): Promise<Member | nul
     await db.prepare('INSERT OR IGNORE INTO raport_members (user_id,email,name,role) SELECT ?,email,name,role FROM raport_invitations WHERE email = ?').bind(userId,email).run();
   }
   if (!account) account = await db.prepare('SELECT user_id, email, name, role FROM raport_members WHERE user_id = ?').bind(userId).first<Member>();
-  return account ? {...account,loginMethod:'chatgpt'} : null;
+  return account ? {...account,loginMethod:'chatgpt',isSuperAdmin:account.role==='admin'&&(OWNER_EMAILS.has(account.email.toLowerCase()))} : null;
 }
 
 async function accountFor(request: Request, db: D1Database, googleAccount?:GoogleAdminIdentity|null): Promise<Member | null> {
@@ -176,13 +177,20 @@ export async function handleApi(request: Request, env: Environment, googleContex
     if(action==='pin-bulk-candidates'||action==='pin-bulk-create') {
       if(account.role!=='admin')forbidden();
       if(action==='pin-bulk-candidates'&&request.method==='GET')return json(await getPinBulkCandidates(env.DB));
-      if(action==='pin-bulk-create'&&request.method==='POST')return json(await createPinBulk(env.DB,account.user_id,body,env.RAPORT_PIN_BULK_KEY));
+      if(action==='pin-bulk-create'&&request.method==='POST'){
+        if(!canManageAdministratorAccounts(account)&&(body.mode==='admin'||(Array.isArray(body.entries)&&body.entries.some((entry:any)=>entry?.role==='admin'))))forbidden();
+        return json(await createPinBulk(env.DB,account.user_id,body,env.RAPORT_PIN_BULK_KEY));
+      }
       return json({error:'Metode tidak tersedia.'},405);
     }
     if (action === 'pin-accounts') {
       if(account.role!=='admin')forbidden();
-      if(request.method==='GET')return json(await listPinAccounts(env.DB,account.pinId));
-      return json(await saveAutomaticPinAccount(env.DB,body,account.pinId,env.RAPORT_PIN_BULK_KEY));
+      const canManageAdministrators=canManageAdministratorAccounts(account);
+      if(request.method==='GET'){
+        const data=await listPinAccounts(env.DB,account.pinId);
+        return json({...data,accounts:data.accounts.filter(item=>canManageAdministrators||item.role!=='admin'||item.isSelf),canManageAdministrators});
+      }
+      return json(await saveAutomaticPinAccount(env.DB,body,account.pinId,env.RAPORT_PIN_BULK_KEY,canManageAdministrators));
     }
     if (request.method === 'GET' && action === 'students') {
       const access = permissions(account);
@@ -202,7 +210,7 @@ export async function handleApi(request: Request, env: Environment, googleContex
     }
     if (request.method === 'POST' && action === 'save') { await saveStudents(env.DB,account,body.changes); return json({ok:true}); }
     if (request.method === 'POST' && action === 'login-links') {
-      if (account.role !== 'admin') forbidden();
+      if (!canManageAdministratorAccounts(account)) forbidden();
       const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) invalid();
       if (body.revoke === true) {
@@ -231,7 +239,7 @@ export async function handleApi(request: Request, env: Environment, googleContex
       return json({imported,skipped:records.length-imported});
     }
     if (action === 'members') {
-      if (account.role !== 'admin') forbidden();
+      if (!canManageAdministratorAccounts(account)) forbidden();
       if (request.method === 'GET') {
         const members = await env.DB.prepare(`SELECT account.email,account.name,account.role,
           CASE WHEN link.email IS NULL THEN 0 ELSE 1 END AS hasLoginLink FROM (
