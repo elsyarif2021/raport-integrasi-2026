@@ -50,7 +50,7 @@
       "has": [
         {
           "type": "host",
-          "value": "raport-integrasi-2627\\.vercel\\.app"
+          "value": "raport-integrasi-2627.vercel.app"
         }
       ],
       "destination": "https://raport-integrasi-2026.vercel.app/:path*",
