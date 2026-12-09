@@ -43,5 +43,18 @@
       "source": "/auth/google/callback",
       "destination": "/api/google?action=callback"
     }
+  ],
+  "redirects": [
+    {
+      "source": "/:path*",
+      "has": [
+        {
+          "type": "host",
+          "value": "raport-integrasi-2627\\.vercel\\.app"
+        }
+      ],
+      "destination": "https://raport-integrasi-2026.vercel.app/:path*",
+      "permanent": false
+    }
   ]
 }
