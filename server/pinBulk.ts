@@ -90,18 +90,7 @@ export async function createPinBulk(db:D1Database,ownerId:string,input:Record<st
     if(incoming.has(key))throw new PinAuthError(400,'Nama yang sama tercantum lebih dari sekali.');
     incoming.add(key);
     const existingAccount=existingByStaff.get(normalizeTeacherName(account.name));
-    if(input.mode==='admin'&&existingAccount&&existingAccount.role!=='admin') {
-      const guard=crypto.randomUUID();
-      commands.push(...administratorScopeCommands(db,'pin:'+existingAccount.id,entry.adminScope));
-      commands.push(
-        db.prepare('INSERT INTO raport_write_guards (id,valid) VALUES (?,CASE WHEN EXISTS(SELECT 1 FROM raport_pin_accounts WHERE id=? AND role=?) THEN 1 ELSE 0 END)').bind(guard,existingAccount.id,existingAccount.role),
-        db.prepare("UPDATE raport_pin_accounts SET role='admin',staff_scope=NULL WHERE id=?").bind(existingAccount.id),
-        db.prepare('DELETE FROM raport_pin_sessions WHERE account_id=?').bind(existingAccount.id),
-        db.prepare('DELETE FROM raport_write_guards WHERE id=?').bind(guard),
-      );
-      (result.promoted??=[]).push({id:existingAccount.id,name:existingAccount.name,role:'admin',path:'/#masuk='+existingAccount.slug});
-      continue;
-    }
+    if(input.mode==='admin'&&existingAccount&&existingAccount.role!=='admin')throw new PinAuthError(400,'Angkat guru menjadi Administrator melalui Satu akun / ubah peran agar PIN baru dibuat otomatis.');
     if(existingNames.has(pinLoginName(account.name))||(input.mode==='staff'&&existingStaff.has(normalizeTeacherName(account.name)))) {
       result.skipped.push({name:account.name,reason:'Akun sudah ada; PIN dipertahankan.'});continue;
     }

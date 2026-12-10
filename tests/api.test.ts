@@ -528,27 +528,22 @@ test('administrative creation and reset use unique automatic PINs and admin name
   db.sql.close();
 });
 
-test('selecting a teacher as admin promotes the existing account without replacing their PIN or link',async()=>{
-  const db=new SqliteD1();
+test('promoting a teacher and reassigning an Administrator always rotate the PIN and revoke old sessions',async()=>{
+  const db=new SqliteD1();db.bulkKey='f6'.repeat(32);
   const old=await legacyPin(db,{name:teacherName,role:'guru',pin:'48372619'});
-  const login=await call(db,'pin-login',null,{name:teacherName,pin:'48372619'});
-  const before=db.sql.prepare('SELECT pin_hash,pin_salt,slug FROM raport_pin_accounts WHERE id=?').get(old.data.account.id);
-  db.bulkKey='f6'.repeat(32);
+  const login=await call(db,'pin-login',null,{slug:old.data.account.slug,pin:'48372619'});
   const body={operationId:crypto.randomUUID(),mode:'admin',entries:[{name:teacherName,role:'admin',adminScope:'mukim'}]};
-  const result=await call(db,'pin-bulk-create',owner,body);
-  assert.equal(result.status,200);assert.equal(result.data.created.length,0);assert.equal(result.data.promoted.length,1);
-  assert.deepEqual(db.sql.prepare('SELECT pin_hash,pin_salt,slug FROM raport_pin_accounts WHERE id=?').get(old.data.account.id),before);
+  assert.equal((await call(db,'pin-bulk-create',owner,body)).status,400);
+  const grant=await call(db,'pin-accounts',owner,{id:old.data.account.id,name:teacherName,role:'admin',adminScope:'mukim'});
+  assert.equal(grant.status,200);assert.match(grant.data.pin,/^\d{8}$/);assert.notEqual(grant.data.pin,'48372619');assert.equal(grant.data.account.slug,old.data.account.slug);
   assert.equal((await call(db,'session',null,undefined,undefined,login.cookie)).status,401);
-  const relogin=await call(db,'pin-login',null,{name:teacherName,pin:'48372619'});
-  assert.equal(relogin.status,200);assert.equal(relogin.data.user.role,'admin');
-  assert.deepEqual((await call(db,'pin-bulk-create',owner,body)).data,result.data);
-  assert.equal((await call(db,'pin-accounts')).data.adminCount,1);
-  const repeated=await call(db,'pin-bulk-create',owner,{...body,operationId:crypto.randomUUID()});
-  assert.equal(repeated.status,200);assert.equal(repeated.data.skipped.length,1);
-  assert.equal((await call(db,'pin-bulk-create',owner,{...body,operationId:crypto.randomUUID(),entries:[{name:'Guru tidak ada',role:'admin',adminScope:'mukim'}]})).status,400);
-  const candidate=(await call(db,'pin-bulk-candidates')).data.candidates.find((row:any)=>row.name===teacherName);
-  assert.equal(candidate.accountRole,'admin');
-  db.sql.close();
+  assert.equal((await call(db,'pin-login',null,{slug:old.data.account.slug,pin:'48372619'})).status,401);
+  const asAdmin=await call(db,'pin-login',null,{slug:old.data.account.slug,pin:grant.data.pin});assert.equal(asAdmin.status,200);assert.equal(asAdmin.data.user.adminScope,'mukim');
+  const move=await call(db,'pin-accounts',owner,{id:old.data.account.id,name:teacherName,role:'admin',adminScope:'fullday_sma'});
+  assert.equal(move.status,200);assert.notEqual(move.data.pin,grant.data.pin);
+  assert.equal((await call(db,'session',null,undefined,undefined,asAdmin.cookie)).status,401);
+  assert.equal((await call(db,'pin-login',null,{slug:old.data.account.slug,pin:grant.data.pin})).status,401);
+  const fresh=await call(db,'pin-login',null,{slug:old.data.account.slug,pin:move.data.pin});assert.equal(fresh.status,200);assert.equal(fresh.data.user.adminScope,'fullday_sma');assert.equal(fresh.data.user.isSuperAdmin,false);
 });
 
 test('teacher, homeroom teacher and additional admin can change only their own PIN after verifying the old PIN',async()=>{
@@ -598,19 +593,14 @@ test('self PIN changes reject another account PIN, limit guesses, and cannot rac
   db.sql.close();
 });
 
-test('promoting existing teachers is atomic when requested core scopes are occupied',async()=>{
-  const db=new SqliteD1();
-  await legacyPin(db,{name:'Legacy Admin',role:'admin',adminScope:'mukim',pin:'87654321'});
+test('bulk requests cannot promote existing teachers with a previously shared PIN',async()=>{
+  const db=new SqliteD1();db.bulkKey='39'.repeat(32);
   const candidates=(await call(db,'pin-bulk-candidates')).data.candidates.slice(0,2);
-  for(const row of candidates)await legacyPin(db,{name:row.name,role:row.role,pin:'21837465'});
-  db.bulkKey='39'.repeat(32);
+  for(const [index,row] of candidates.entries())assert.equal((await legacyPin(db,{name:row.name,role:row.role,pin:'2183746'+index})).status,200);
   const entries=candidates.map((row:any,index:number)=>({name:row.name,role:'admin',adminScope:index===0?'fullday_smp':'mukim'}));
-  assert.equal((await call(db,'pin-bulk-create',owner,{operationId:crypto.randomUUID(),mode:'admin',entries})).status,409);
-  assert.equal((await call(db,'pin-accounts')).data.adminCount,1);
+  assert.equal((await call(db,'pin-bulk-create',owner,{operationId:crypto.randomUUID(),mode:'admin',entries})).status,400);
+  assert.equal((await call(db,'pin-accounts')).data.adminCount,0);
   for(const row of candidates)assert.notEqual(db.sql.prepare('SELECT role FROM raport_pin_accounts WHERE name=?').get(row.name)!.role,'admin');
-  assert.equal((await call(db,'pin-bulk-create',owner,{operationId:crypto.randomUUID(),mode:'admin',entries:entries.slice(0,1)})).status,200);
-  assert.equal((await call(db,'pin-accounts')).data.adminCount,2);
-  db.sql.close();
 });
 
 function regularAdministrator(db:SqliteD1,scope='mukim'){

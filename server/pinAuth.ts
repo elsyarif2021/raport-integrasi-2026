@@ -149,10 +149,11 @@ export async function saveAutomaticPinAccount(db:D1Database,input:Record<string,
   if(input.revoke===true)return savePinAccount(db,input,currentId,bulkKey,canManageAdministrators,operator);
   validatePinIdentity(input.name,input.role);
   if(input.role==='admin')validatePinIdentity(input.name,'guru');
-  if(input.id&&input.resetPin!==true)return savePinAccount(db,input,currentId,bulkKey,canManageAdministrators,operator);
+  const previous=input.id?await db.prepare(`SELECT a.pin_hash,a.pin_salt,a.role,s.scope AS adminScope FROM raport_pin_accounts a LEFT JOIN raport_administrator_scopes s ON s.account_key='pin:'||a.id WHERE a.id=?`).bind(input.id).first<{pin_hash:string;pin_salt:string;role:UserRole;adminScope?:AdministratorScope}>():null;
+  const grantingAdministrator=previous&&input.role==='admin'&&(previous.role!=='admin'||previous.adminScope!==input.adminScope);
+  if(input.id&&input.resetPin!==true&&!grantingAdministrator)return savePinAccount(db,input,currentId,bulkKey,canManageAdministrators,operator);
   if(input.id&&input.id===currentId)throw new PinAuthError(403,'Gunakan menu Ubah PIN saya untuk mengganti PIN sendiri.');
   if(!validBulkKey(bulkKey))throw new PinAuthError(503,'Layanan PIN sedang dikonfigurasi. Coba kembali nanti.');
-  const previous=input.id?await db.prepare('SELECT pin_hash,pin_salt FROM raport_pin_accounts WHERE id=?').bind(input.id).first<{pin_hash:string;pin_salt:string}>():null;
   for(let attempt=0;attempt<20;attempt++) {
     const pin=generateRandomPin();
     if(previous&&equalHash(await hashPin(pin,previous.pin_salt),previous.pin_hash))continue;
