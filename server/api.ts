@@ -6,7 +6,7 @@ import { classes, permissions, type AccountIdentity } from './access';
 import type { StudentRecord, UserRole } from '../src/types';
 import { readLegacyZip } from './legacyImport';
 import { createLoginToken, findLinkedAccount } from './loginLinks';
-import { PinAuthError, changeOwnPin, clearPinSession, listPinAccounts, loginWithPin, pinAccountForSlug, readPinSession, recoverPinAccount, saveAutomaticPinAccount, validatePinIdentity, writeWithAdminLimit } from './pinAuth';
+import { PinAuthError, changeOwnPin, clearPinSession, listPinAccounts, loginWithPin, pinAccountForSlug, readPinSession, recoverPinAccount, revokeStaffPinAccounts, saveAutomaticPinAccount, validatePinIdentity, writeWithAdminLimit } from './pinAuth';
 import { revokeGoogleSession, type GoogleAdminIdentity } from './googleAdmin';
 import { createPinBulk, getPinBulkCandidates } from './pinBulk';
 
@@ -208,6 +208,10 @@ export async function handleApi(request: Request, env: Environment, googleContex
         const data=await listPinAccounts(env.DB,account.pinId);
         const administratorScopes=canManageAdministrators?(await env.DB.prepare(`SELECT s.scope,coalesce(p.name,m.name,i.name,'Akun belum tersedia') AS name FROM raport_administrator_scopes s LEFT JOIN raport_pin_accounts p ON s.account_key='pin:'||p.id LEFT JOIN raport_members m ON s.account_key='email:'||m.email LEFT JOIN raport_invitations i ON s.account_key='email:'||i.email`).all()).results:[];
         return json({...data,administratorScopes,accounts:data.accounts.filter(item=>canManageAdministrators||item.isSelf||canManageStaffInScope(account,item)),canManageAdministrators});
+      }
+      if(request.method==='POST'&&Object.hasOwn(body,'revokeIds')){
+        if(!canManageAdministrators)forbidden();
+        return json(await revokeStaffPinAccounts(env.DB,body.revokeIds,account,account.pinId));
       }
       if(!canManageAdministrators||body.repairLink===true||(body.resetPin===true&&!Object.hasOwn(body,'name')&&!Object.hasOwn(body,'role')))return json(await recoverPinAccount(env.DB,body,account,env.RAPORT_PIN_BULK_KEY));
       return json(await saveAutomaticPinAccount(env.DB,body,account.pinId,env.RAPORT_PIN_BULK_KEY,canManageAdministrators,account));

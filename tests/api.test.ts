@@ -852,3 +852,27 @@ test('repairing a damaged link keeps the account identity, PIN and assignments a
   const login=await call(db,'pin-login',null,{slug:repaired.data.account.slug,pin:created.data.pin});assert.equal(login.status,200);assert.equal(login.data.user.staffScope,'mukim');
   assert.equal((await call(db,'pin-accounts',operator,{id,repairLink:'yes'})).status,400);
 });
+
+test('bulk deactivation is owner-only, atomic and removes only selected staff PIN sessions',async()=>{
+  const db=new SqliteD1();
+  const insert=db.sql.prepare('INSERT INTO raport_pin_accounts(id,name,login_name,slug,role,pin_hash,pin_salt,created_at) VALUES (?,?,?,?,?,?,?,?)');
+  const ids=Array.from({length:4},()=>crypto.randomUUID());
+  const [a,b,untouched,admin]=ids;
+  for(const [i,id] of ids.entries()){
+    insert.run(id,'Akun Uji '+i,'uji '+i,'slug-uji-'+i,i===3?'admin':i===1?'wali_kelas':'guru','hash','salt',Date.now());
+    db.sql.prepare('INSERT INTO raport_pin_sessions(token_hash,account_id,expires_at) VALUES (?,?,?)').run('token-'+i,id,Date.now()+60000);
+  }
+  const count=(table:string)=>db.sql.prepare('SELECT COUNT(*) AS n FROM '+table).get()!.n;
+  assert.equal((await call(db,'pin-accounts',regularAdministrator(db),{revokeIds:[a,b]})).status,403);
+  assert.equal((await call(db,'pin-accounts',owner,{revokeIds:[a,a]})).status,400);
+  assert.equal((await call(db,'pin-accounts',owner,{revokeIds:[a,admin]})).status,409);
+  assert.equal((await call(db,'pin-accounts',owner,{revokeIds:[a,crypto.randomUUID()]})).status,409);
+  assert.equal(count('raport_pin_accounts'),4);
+  assert.equal(count('raport_pin_sessions'),4);
+  const result=await call(db,'pin-accounts',owner,{revokeIds:[a,b]});
+  assert.equal(result.status,200);
+  assert.deepEqual(result.data,{ok:true,count:2});
+  assert.deepEqual(db.sql.prepare('SELECT id FROM raport_pin_accounts ORDER BY id').all().map(r=>r.id),[untouched,admin].sort());
+  assert.deepEqual(db.sql.prepare('SELECT account_id FROM raport_pin_sessions ORDER BY account_id').all().map(r=>r.account_id),[untouched,admin].sort());
+  assert.equal((await call(db,'pin-accounts',owner,{revokeIds:[a,b]})).status,409);
+});

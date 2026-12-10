@@ -44,6 +44,7 @@ export const savePinAccount=(account:{id?:string;name:string;role:SchoolMember['
 export const recoverPinAccount=(id:string,action:'resetPin'|'repairLink')=>request<{account:PinAccount;pin?:string}>('pin-accounts',{id,[action]:true});
 export const changeOwnPin=(oldPin:string,newPin:string,confirmPin:string)=>request<{ok:true}>('pin-change',{oldPin,newPin,confirmPin});
 export const revokePinAccount=(id:string)=>request('pin-accounts',{id,revoke:true});
+export const revokePinAccounts=(ids:string[])=>request<{ok:true;count:number}>('pin-accounts',{revokeIds:ids});
 export const getPinBulkCandidates=(staffScope?:AdministratorScope|'')=>request<{candidates:PinBulkCandidate[];chunkSize:number}>('pin-bulk-candidates'+(staffScope?'&staffScope='+encodeURIComponent(staffScope):''));
 export interface PinBulkChunk { operationId:string; mode:'staff'|'admin';staffScope?:AdministratorScope;  entries:Array<{name:string;role:UserRole}> }
 export const createPinBulk=(chunk:PinBulkChunk)=>request<PinBulkResult>('pin-bulk-create',chunk);

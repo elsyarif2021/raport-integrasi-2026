@@ -1,7 +1,7 @@
 import {ADMINISTRATOR_SCOPES,administratorScopeLabel} from '../utils/administratorScope';
 import React, { useEffect, useState } from 'react';
 import { KeyRound, Plus, Loader2, Copy, Download } from 'lucide-react';
-import { getPinAccounts, getPinBulkCandidates, savePinAccount, recoverPinAccount, revokePinAccount, type PinAccount } from '../services/raportApi';
+import { getPinAccounts, getPinBulkCandidates, savePinAccount, recoverPinAccount, revokePinAccount, revokePinAccounts, type PinAccount } from '../services/raportApi';
 import type { AdministratorScope, PinBulkCandidate, PinBulkResult, UserRole } from '../types';
 import { PinBulkAccounts } from './PinBulkAccounts';
 import { downloadPinBulkExcel } from '../utils/pinBulkExport';
@@ -21,6 +21,12 @@ export function PinAccountManager({revision=0}:{revision?:number}) {
   const [selectedLink,setSelectedLink]=useState<PinAccount|null>(null);
   const [generated,setGenerated]=useState<PinBulkResult['created']>([]);
   const [mode,setMode]=useState<'bulk'|'single'>('bulk');
+  const [bulkDisable,setBulkDisable]=useState(false);
+  const [checked,setChecked]=useState<string[]>([]);
+  const [accountFilter,setAccountFilter]=useState('');
+  const eligible=accounts.filter(account=>!account.isSelf&&(account.role==='guru'||account.role==='wali_kelas'));
+  const visible=eligible.filter(account=>[account.name,roles[account.role],account.staffScope?administratorScopeLabel(account.staffScope):''].join(' ').toLocaleLowerCase('id').includes(accountFilter.trim().toLocaleLowerCase('id')));
+  const selection=eligible.filter(account=>checked.includes(account.id));
   const previousRole=accounts.find(account=>account.id===form.id)?.role;
   const options=candidates.filter(row=>form.role==='admin'||form.role==='guru'||row.role==='wali_kelas');
   async function refresh() {
@@ -51,6 +57,24 @@ export function PinAccountManager({revision=0}:{revision?:number}) {
     try{await revokePinAccount(account.id);if(selectedLink?.id===account.id)setSelectedLink(null);if(form.id===account.id)setForm(emptyForm);setGenerated([]);await refresh();setMessage('Akun dan akses masuknya sudah dinonaktifkan.');}
     catch(error){setError(error instanceof Error?error.message:'Gagal menonaktifkan akun.');}finally{setBusy(false);}
   }
+  async function disableSelected(){
+    if(!canManageAdministrators||busy||selection.length<1||selection.length>75)return;
+    const targets=selection.map(account=>account.name).slice(0,5).join(', ');
+    const more=selection.length>5?` dan ${selection.length-5} akun lainnya`:'';
+    if(!window.confirm(`Nonaktifkan ${selection.length} akun: ${targets}${more}? PIN, tautan, dan sesi masuk akan berhenti berlaku. Data rapor tetap tersimpan.`))return;
+    const ids=selection.map(account=>account.id);
+    setBusy(true);setError('');setMessage('');
+    try{
+      const result=await revokePinAccounts(ids);
+      setAccounts(value=>value.filter(account=>!ids.includes(account.id)));
+      if(selectedLink&&ids.includes(selectedLink.id))setSelectedLink(null);
+      if(form.id&&ids.includes(form.id))setForm(emptyForm);
+      setGenerated(value=>value.filter(account=>!ids.includes(account.id)));
+      setChecked([]);setBulkDisable(false);
+      setMessage(`${result.count} akun, PIN, tautan, dan sesi masuk sudah dinonaktifkan.`);
+      try{await refresh();}catch{setError('Akun sudah dinonaktifkan, tetapi daftar belum dapat dimuat ulang.');}
+    }catch(error){setError(error instanceof Error?error.message:'Gagal menonaktifkan akun terpilih.');}finally{setBusy(false);}
+  }
   async function recover(account:PinAccount,action:'resetPin'|'repairLink'){
     const question=action==='resetPin'?'Buat PIN baru untuk '+account.name+'? PIN lama dan seluruh sesi masuk akan dinonaktifkan.':'Perbaiki tautan masuk '+account.name+'? Tautan lama dan sesi masuk akan dinonaktifkan. PIN tetap sama.';
     if(!window.confirm(question))return;
@@ -80,6 +104,24 @@ export function PinAccountManager({revision=0}:{revision?:number}) {
     {message&&<p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{message}</p>}
     {!!generated.length&&<button type="button" onClick={()=>downloadPinBulkExcel(generated).catch(()=>setError('Unduhan Excel belum berhasil. Coba kembali.'))} className="inline-flex items-center gap-2 rounded-lg bg-emerald-800 px-4 py-3 text-sm font-semibold text-white"><Download size={18}/>Unduh Excel PIN otomatis</button>}
     {selectedLink&&<div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4"><p className="font-semibold text-emerald-950">Link masuk {selectedLink.name}</p><div className="mt-3 flex flex-col gap-2 sm:flex-row"><input aria-label={'Link PIN untuk '+selectedLink.name} readOnly value={new URL(selectedLink.path,window.location.origin).href} onFocus={event=>event.currentTarget.select()} className="min-w-0 flex-1 rounded-lg border border-emerald-200 bg-white px-3 py-2.5 text-sm"/><button type="button" onClick={()=>copy(selectedLink)} className="inline-flex items-center justify-center gap-2 rounded-lg bg-emerald-800 px-4 py-2.5 text-sm font-semibold text-white"><Copy size={16}/>Salin link masuk</button></div></div>}
+    {canManageAdministrators&&eligible.length>0&&<div className="space-y-3">
+      <button type="button" aria-expanded={bulkDisable} disabled={busy} onClick={()=>{setBulkDisable(value=>!value);setChecked([]);setAccountFilter('');}} className="rounded-lg border border-rose-300 px-4 py-2.5 text-sm font-semibold text-rose-800">{bulkDisable?'Tutup pilihan massal':'Nonaktifkan massal'}</button>
+      {bulkDisable&&<div className="space-y-3 rounded-xl border border-rose-200 p-4" aria-label="Pilih akun untuk dinonaktifkan">
+        <p className="text-sm text-slate-700">Khusus akun guru dan wali kelas. Maksimal 75 per proses. Akun Administrator dan data rapor tidak berubah.</p>
+        <label className="block text-sm font-semibold">Cari akun<input value={accountFilter} onChange={event=>setAccountFilter(event.target.value)} className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-base" placeholder="Nama, peran, atau program"/></label>
+        <div className="flex flex-wrap items-center gap-3">
+          <button type="button" disabled={busy||visible.length===0||new Set([...checked,...visible.map(account=>account.id)]).size>75} onClick={()=>setChecked([...new Set([...checked,...visible.map(account=>account.id)])])} className="rounded border px-2 py-2 text-sm disabled:opacity-50">Pilih yang tampil</button>
+          <button type="button" disabled={busy||!checked.length} onClick={()=>setChecked([])} className="rounded border px-2 py-2 text-sm disabled:opacity-50">Hapus pilihan</button>
+          <span aria-live="polite" className="text-sm text-slate-700">{selection.length} dipilih</span>
+        </div>
+        {!visible.length&&<p className="text-sm text-slate-600">Tidak ada akun yang cocok.</p>}
+        <div className="max-h-64 divide-y overflow-y-auto">{visible.map(account=><label key={account.id} className="flex min-h-11 items-center gap-2 py-2 text-sm">
+          <input type="checkbox" checked={checked.includes(account.id)} disabled={busy||(!checked.includes(account.id)&&checked.length>=75)} onChange={event=>setChecked(event.target.checked?[...checked,account.id]:checked.filter(id=>id!==account.id))} className="h-4 w-4 accent-rose-700"/>
+          <span>{account.name} · {roles[account.role]}{account.staffScope?' · '+administratorScopeLabel(account.staffScope).split(' · ')[1]:''}</span>
+        </label>)}</div>
+        <button type="button" disabled={busy||!selection.length} onClick={disableSelected} className="min-h-11 rounded-lg bg-rose-800 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">Nonaktifkan {selection.length} akun terpilih</button>
+      </div>}
+    </div>}
     <div className="divide-y divide-slate-200">{accounts.map(account=><div key={account.id} className="flex flex-wrap items-center justify-between gap-3 py-4"><div className="min-w-0"><p className="break-words text-base font-semibold">{account.name}{account.isSelf?' (Anda)':''}</p><p className="mt-1 text-sm text-slate-600">{account.role==='admin'?administratorScopeLabel(account.adminScope):roles[account.role]}{account.staffScope?' · '+administratorScopeLabel(account.staffScope).split(' · ')[1]:''} · Nama & PIN</p></div><div className="flex flex-wrap gap-2"><button type="button" disabled={busy} onClick={()=>copy(account)} aria-label={'Salin link '+account.name} className="inline-flex items-center gap-2 rounded-lg border border-emerald-300 px-3 py-2 text-sm font-semibold text-emerald-800"><Copy size={15}/>Salin link</button>{account.isSelf?<p className="self-center text-sm text-slate-600">Ganti PIN melalui Ubah PIN saya.</p>:<>
       {account.role!=='admin'&&<><button type="button" disabled={busy} onClick={()=>recover(account,'resetPin')} aria-label={'Reset PIN '+account.name} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold">Reset PIN</button><button type="button" disabled={busy} onClick={()=>recover(account,'repairLink')} aria-label={'Perbaiki link '+account.name} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold">Perbaiki link</button></>}
       {canManageAdministrators&&<><button type="button" disabled={busy} onClick={()=>edit(account)} aria-label={'Ubah akun PIN '+account.name} className="rounded-lg border border-slate-300 px-3 py-2 text-sm">Ubah</button><button type="button" disabled={busy} onClick={()=>disable(account)} aria-label={'Nonaktifkan akun PIN '+account.name} className="rounded-lg border border-rose-200 px-3 py-2 text-sm text-rose-700">Nonaktifkan</button></>}

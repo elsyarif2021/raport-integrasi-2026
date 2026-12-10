@@ -85,6 +85,29 @@ export async function listPinAccounts(db:D1Database,currentId?:string) {
   const rows=await db.prepare(`SELECT a.id,a.name,a.role,a.slug,a.staff_scope AS staffScope,s.scope AS adminScope FROM raport_pin_accounts a LEFT JOIN raport_administrator_scopes s ON s.account_key='pin:'||a.id ORDER BY a.name`).all<Pick<PinAccount,'id'|'name'|'role'|'slug'|'adminScope'|'staffScope'>>();
   return {accounts:rows.results.map(row=>({...row,path:'/#masuk='+row.slug,isSelf:row.id===currentId})),adminCount:await getAdminCount(db),maxAdmins:MAX_ADMINS};
 }
+
+export async function revokeStaffPinAccounts(db:D1Database,raw:unknown,operator:AccountIdentity,currentId?:string) {
+  if(operator.role!=='admin'||operator.isSuperAdmin!==true)throw new PinAuthError(403,'Nonaktifkan massal khusus Super Admin.');
+  if(!Array.isArray(raw)||raw.length<1||raw.length>75||!raw.every(id=>typeof id==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id))||new Set(raw).size!==raw.length)
+    throw new PinAuthError(400,'Pilih 1–75 akun guru atau wali kelas yang berbeda.');
+  const ids=raw as string[];
+  if(currentId&&ids.includes(currentId))throw new PinAuthError(403,'Akun sendiri tidak dapat dinonaktifkan.');
+  const slots=ids.map(()=>'?').join(',');
+  const guard=crypto.randomUUID();
+  try{
+    await db.batch([
+      db.prepare(`INSERT INTO raport_write_guards(id,valid) VALUES(?,CASE WHEN (SELECT COUNT(*) FROM raport_pin_accounts WHERE id IN (${slots}) AND role IN ('guru','wali_kelas'))=? THEN 1 ELSE 0 END)`).bind(guard,...ids,ids.length),
+      db.prepare(`DELETE FROM raport_pin_sessions WHERE account_id IN (${slots})`).bind(...ids),
+      db.prepare(`DELETE FROM raport_pin_accounts WHERE id IN (${slots}) AND role IN ('guru','wali_kelas')`).bind(...ids),
+      db.prepare('DELETE FROM raport_write_guards WHERE id=?').bind(guard),
+    ]);
+  }catch(error){
+    if(String(error).includes('raport_write_conflict'))throw new PinAuthError(409,'Ada akun yang sudah berubah atau bukan guru/wali kelas. Tidak ada akun yang dinonaktifkan. Muat ulang daftar.');
+    throw error;
+  }
+  return {ok:true,count:ids.length};
+}
+
 function protectAdministratorTarget(db:D1Database,id:string,allowed:boolean,commands:D1PreparedStatement[],staffScope?:AdministratorScope){
   if(allowed)return commands;
   const guard=crypto.randomUUID();
