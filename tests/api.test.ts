@@ -688,3 +688,28 @@ test('a concurrent promotion cannot be overwritten or deleted by an ordinary adm
     assert.equal(row.role,'admin');assert.equal(row.name,before!.name);assert.equal(row.pin_hash,before!.pin_hash);
   }
 });
+
+test('Administrator manages teacher and homeroom PIN links without gaining Super Admin authority',async()=>{
+  const db=new SqliteD1();db.bulkKey='ef'.repeat(32);const operator=regularAdministrator(db);
+  const candidates=(await call(db,'pin-bulk-candidates',operator)).data.candidates;
+  for(const role of ['guru','wali_kelas']){
+    const candidate=candidates.find((row:any)=>row.role===role);assert.ok(candidate);
+    const created=await call(db,'pin-accounts',operator,{name:candidate.name,role});
+    assert.equal(created.status,200);const account=created.data.account;
+    assert.equal(account.path,'/#masuk='+account.slug);assert.match(created.data.pin,/^\d{8}$/);
+    const listed=(await call(db,'pin-accounts',operator)).data.accounts.find((row:any)=>row.id===account.id);
+    assert.equal(listed.path,account.path);assert.equal(listed.role,role);
+    const preview=await call(db,'pin-preview',null,{slug:account.slug});
+    assert.equal(preview.status,200);assert.equal(preview.data.name,candidate.name);assert.equal(preview.data.role,role);
+    const login=await call(db,'pin-login',null,{slug:account.slug,name:candidate.name,pin:created.data.pin});
+    assert.equal(login.status,200);assert.equal(login.data.user.role,role);assert.equal(login.data.user.isSuperAdmin,false);
+    const reset=await call(db,'pin-accounts',operator,{id:account.id,name:candidate.name,role,resetPin:true});
+    assert.equal(reset.status,200);assert.equal(reset.data.account.path,account.path);
+    assert.equal((await call(db,'pin-link-session',null,{slug:account.slug},undefined,login.cookie)).status,401);
+    assert.equal((await call(db,'pin-login',null,{slug:account.slug,name:candidate.name,pin:reset.data.pin})).status,200);
+    assert.equal((await call(db,'pin-accounts',operator,{id:account.id,revoke:true})).status,200);
+    assert.equal((await call(db,'pin-preview',null,{slug:account.slug})).status,404);
+  }
+  assert.equal((await call(db,'pin-accounts',operator,{name:candidates[0].name,role:'super_admin',isSuperAdmin:true})).status,400);
+  assert.equal((await call(db,'session',operator)).data.user.isSuperAdmin,false);
+});
