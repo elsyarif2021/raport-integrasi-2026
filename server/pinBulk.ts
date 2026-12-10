@@ -30,13 +30,20 @@ function officialCandidates(staffScope?:AdministratorScope) {
     return [{name,role,...summary(name,role,staffScope),...(staffScope?{staffScope}:{})}];
   }).sort((left,right)=>left.name.localeCompare(right.name,'id'));
 }
-export async function getPinBulkCandidates(db:D1Database,operator?:AccountIdentity) {
+export async function getPinBulkCandidates(db:D1Database,operator?:AccountIdentity,requestedScope?:unknown) {
+  if(operator&&!operator.isSuperAdmin)throw new PinAuthError(403,'Pembuatan akun dan link massal khusus Super Admin.');
+  if(requestedScope!==undefined&&!validAdministratorScope(requestedScope))throw new PinAuthError(400,'Cakupan akun guru tidak valid.');
+  const selectedScope=validAdministratorScope(requestedScope)?requestedScope:undefined;
   const current=await db.prepare('SELECT name,role,staff_scope AS staffScope FROM raport_pin_accounts').all<{name:string;role:UserRole;staffScope?:AdministratorScope}>();
-  const existing=new Map(current.results.filter(account=>operator&&!operator.isSuperAdmin?(account.staffScope===operator.adminScope||(!account.staffScope&&canManageStaffInScope(operator,account))):!account.staffScope).map(account=>[normalizeTeacherName(account.name),account]));
-  return {candidates:officialCandidates(operator&&!operator.isSuperAdmin?operator.adminScope:undefined).filter(item=>!operator||operator.isSuperAdmin===true||canManageStaffInScope(operator,item)).map(item=>{const account=existing.get(normalizeTeacherName(item.name));return {...item,exists:Boolean(account),...(account?{accountRole:account.role}:{})};}),chunkSize:PIN_BULK_CHUNK_SIZE};
+  const existing=new Map(current.results.filter(account=>selectedScope?account.staffScope===selectedScope:!account.staffScope).map(account=>[normalizeTeacherName(account.name),account]));
+  return {candidates:officialCandidates(selectedScope).map(item=>{const account=existing.get(normalizeTeacherName(item.name));return {...item,exists:Boolean(account),...(account?{accountRole:account.role}:{})};}),chunkSize:PIN_BULK_CHUNK_SIZE};
 }
 interface CachedOperation {owner_id:string;request_hash:string;result_cipher:string;expires_at:number}
 export async function createPinBulk(db:D1Database,ownerId:string,input:Record<string,unknown>,secret:unknown,randomPin=generateRandomPin,operator?:AccountIdentity):Promise<PinBulkResult> {
+  if(operator&&!operator.isSuperAdmin)throw new PinAuthError(403,'Pembuatan akun dan link massal khusus Super Admin.');
+  if(input.staffScope!==undefined&&input.staffScope!==''&&!validAdministratorScope(input.staffScope))throw new PinAuthError(400,'Cakupan akun guru tidak valid.');
+  const requestedScope=validAdministratorScope(input.staffScope)?input.staffScope:undefined;
+  if(input.mode==='admin'&&requestedScope)throw new PinAuthError(400,'Gunakan cakupan Administrator untuk akun Administrator inti.');
   if(!validBulkKey(secret))throw new PinAuthError(503,'Pembuatan massal sedang dikonfigurasi. Coba kembali nanti.');
   if(typeof input.operationId!=='string'||!uuid.test(input.operationId))throw new PinAuthError(400,'ID proses massal tidak valid.');
   if(!['staff','admin'].includes(String(input.mode))||!Array.isArray(input.entries)||input.entries.length<1||input.entries.length>PIN_BULK_CHUNK_SIZE)throw new PinAuthError(400,'Pilih akun yang akan dibuat melalui pratinjau massal.');
@@ -48,7 +55,7 @@ export async function createPinBulk(db:D1Database,ownerId:string,input:Record<st
   if(operator&&operator.isSuperAdmin!==true){
     if(entries.some(entry=>!canManageStaffInScope(operator,{...entry,staffScope:operator.adminScope})))throw new PinAuthError(403,'Akun guru/wali kelas berada di luar cakupan Administrator.');
   }
-  const requestHash=hex(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify({mode:input.mode,entries,...(operator&&!operator.isSuperAdmin?{staffScope:operator.adminScope??null}:{})})))));
+  const requestHash=hex(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify({mode:input.mode,entries,...(requestedScope?{staffScope:requestedScope}:{})})))));
   const context=input.operationId+':'+ownerId;
   await db.prepare("UPDATE raport_pin_bulk_operations SET result_cipher='' WHERE expires_at<? AND result_cipher<>''").bind(Date.now()).run();
   async function cached():Promise<PinBulkResult|null> {
@@ -64,10 +71,10 @@ export async function createPinBulk(db:D1Database,ownerId:string,input:Record<st
     return result;
   }
   const previous=await cached();if(previous)return previous;
-  const staffScope=operator&&!operator.isSuperAdmin?operator.adminScope:undefined;
+  const staffScope=requestedScope;
   const official=new Map(officialCandidates(staffScope).map(candidate=>[normalizeTeacherName(candidate.name),candidate]));
   const all=await db.prepare('SELECT id,name,role,slug,login_name,staff_scope AS staffScope FROM raport_pin_accounts').all<{id:string;name:string;role:UserRole;slug:string;login_name:string;staffScope?:AdministratorScope}>();
-  const current={results:all.results.filter(account=>staffScope?(account.staffScope===staffScope||(!account.staffScope&&operator&&canManageStaffInScope(operator,account))):!account.staffScope)};
+  const current={results:all.results.filter(account=>staffScope?account.staffScope===staffScope:!account.staffScope)};
   const existingNames=new Set(current.results.map(row=>pinLoginName(row.name)));
   const existingStaff=new Set(current.results.map(row=>normalizeTeacherName(row.name)));
   const existingByStaff=new Map(current.results.map(row=>[normalizeTeacherName(row.name),row]));

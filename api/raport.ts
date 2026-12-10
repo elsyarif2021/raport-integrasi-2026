@@ -1,3 +1,4 @@
+import {validAdministratorScope} from '../src/utils/administratorScope.js';
 import { createOwnerAwareBridge } from '../server/ownerBridge.js';
 import { ownerStore } from '../server/ownerVault.js';
 import { proxyClientIp, signProxyRequest, validProxyKey } from '../server/proxyClient.js';
@@ -22,6 +23,11 @@ export function createRaportBridge({key,fetcher=fetch}:{key:()=>string|undefined
     }
     const target=new URL(action==='bridge-status'?'/api/bridge-health':'/api/raport',backendOrigin);
     if(action!=='bridge-status')target.searchParams.set('action',action);
+    if(action==='pin-bulk-candidates'&&url.searchParams.has('staffScope')){
+      const scope=url.searchParams.get('staffScope');
+      if(!validAdministratorScope(scope))return json({error:'Cakupan akun guru tidak valid.'},400);
+      target.searchParams.set('staffScope',scope);
+    }
     const headers=new Headers({'Origin':backendOrigin,'Sec-Fetch-Site':'same-origin'});
     if(request.method==='POST')headers.set('Content-Type',request.headers.get('content-type')!);
     const cookies=request.headers.get('cookie')?.split(';').map(part=>part.trim()).filter(part=>/^(raport_pin_session|__Host-raport_google_session)=[a-f0-9]{64}$/.test(part));

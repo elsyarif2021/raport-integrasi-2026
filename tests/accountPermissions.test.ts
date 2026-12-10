@@ -22,5 +22,5 @@ test('bulk staff controls direct core administrator setup to individual scope as
   const owner=renderToStaticMarkup(React.createElement(PinBulkAccounts,{...props,canManageAdministrators:true}));
   assert.equal(regular.includes('<option value="admin">'),false);
   assert.equal(owner.includes('<option value="admin">'),false);
-  assert.ok(regular.includes('Semua guru &amp; wali kelas'));
+  assert.equal(regular.includes('Semua guru &amp; wali kelas'),false);assert.ok(regular.includes('khusus Super Admin'));assert.ok(owner.includes('Semua guru &amp; wali kelas'));
 });

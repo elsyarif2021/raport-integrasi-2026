@@ -1,7 +1,8 @@
+import {ADMINISTRATOR_SCOPES,validAdministratorScope} from '../utils/administratorScope';
 import React, { useEffect, useRef, useState } from 'react';
 import { Download, Loader2, Users, Play, CheckCircle2 } from 'lucide-react';
 import { createPinBulk, getPinBulkCandidates, type PinBulkChunk } from '../services/raportApi';
-import type { PinBulkCandidate, PinBulkResult } from '../types';
+import type { AdministratorScope, PinBulkCandidate, PinBulkResult } from '../types';
 import { downloadPinBulkExcel } from '../utils/pinBulkExport';
 
 const roles={guru:'Guru',wali_kelas:'Wali kelas',admin:'Administrator'};
@@ -9,15 +10,17 @@ const pendingKey='raport_pin_bulk_pending_v1';
 interface Job {chunks:PinBulkChunk[];total:number}
 const emptyResult=():PinBulkResult=>({created:[],skipped:[]});
 function storedJob(canManageAdministrators:boolean):Job|null {
+  if(!canManageAdministrators)return null;
   try {
     const parsed=JSON.parse(sessionStorage.getItem(pendingKey)||'null');
     if(!parsed||!Array.isArray(parsed.chunks)||parsed.chunks.length<1||parsed.chunks.length>100)return null;
-    const valid=parsed.chunks.every((chunk:PinBulkChunk)=>typeof chunk.operationId==='string'&&/^[a-f0-9-]{36}$/.test(chunk.operationId)&&['staff','admin'].includes(chunk.mode)&&Array.isArray(chunk.entries)&&chunk.entries.length>0&&chunk.entries.length<=5&&chunk.entries.every(entry=>typeof entry.name==='string'&&entry.name.length<=200&&['guru','wali_kelas','admin'].includes(entry.role)));
+    const valid=parsed.chunks.every((chunk:PinBulkChunk)=>typeof chunk.operationId==='string'&&/^[a-f0-9-]{36}$/.test(chunk.operationId)&&['staff','admin'].includes(chunk.mode)&&(chunk.staffScope===undefined||validAdministratorScope(chunk.staffScope))&&Array.isArray(chunk.entries)&&chunk.entries.length>0&&chunk.entries.length<=5&&chunk.entries.every(entry=>typeof entry.name==='string'&&entry.name.length<=200&&['guru','wali_kelas','admin'].includes(entry.role)));
     if(parsed.chunks.some((chunk:PinBulkChunk)=>chunk.mode==='admin'||chunk.entries.some(entry=>entry.role==='admin')))return null;
     return valid&&parsed.total===parsed.chunks.reduce((total:number,chunk:PinBulkChunk)=>total+chunk.entries.length,0)?parsed:null;
   }catch{return null;}
 }
 export function PinBulkAccounts({adminCount,maxAdmins,canManageAdministrators=false,onCreated}:{adminCount:number;maxAdmins:number;canManageAdministrators?:boolean;onCreated:()=>Promise<void>}) {
+  const [staffScope,setStaffScope]=useState<AdministratorScope|''>('');
   const [candidates,setCandidates]=useState<PinBulkCandidate[]>([]);
   const [selected,setSelected]=useState<Set<string>>(new Set());
   const [group,setGroup]=useState<'staff'|'guru'|'wali_kelas'|'admin'>('staff');
@@ -32,16 +35,18 @@ export function PinBulkAccounts({adminCount,maxAdmins,canManageAdministrators=fa
   const [complete,setComplete]=useState(false);
   const [results,setResults]=useState<PinBulkResult>(emptyResult);
   const alive=useRef(true);
+  const loadVersion=useRef(0);
   async function load() {
-    const data=await getPinBulkCandidates();
-    if(!alive.current)return;
+    const version=++loadVersion.current;
+    const data=await getPinBulkCandidates(staffScope);
+    if(!alive.current||version!==loadVersion.current)return;
     setCandidates(data.candidates);setChunkSize(Math.max(1,Math.min(5,data.chunkSize)));
     setSelected(new Set(data.candidates.filter(row=>!row.exists).map(row=>row.name)));
   }
   useEffect(()=>{
-    alive.current=true;load().catch(error=>{if(alive.current)setError(error.message);}).finally(()=>{if(alive.current)setLoading(false);});
+    alive.current=true;if(!canManageAdministrators){setLoading(false);return;}setLoading(true);const version=loadVersion.current+1;load().catch(error=>{if(alive.current)setError(error.message);}).finally(()=>{if(alive.current&&version===loadVersion.current)setLoading(false);});
     return()=>{alive.current=false;};
-  },[]);
+  },[canManageAdministrators,staffScope]);
   const visible=candidates.filter(row=>(group==='staff'||group==='admin'||row.role===group)&&row.name.toLocaleLowerCase('id').includes(query.toLocaleLowerCase('id')));
   const eligible=(row:PinBulkCandidate)=>group==='admin'?row.accountRole!=='admin':!row.exists;
   const chosen=candidates.filter(row=>(group==='staff'||group==='admin'||row.role===group)&&eligible(row)&&selected.has(row.name));
@@ -51,7 +56,7 @@ export function PinBulkAccounts({adminCount,maxAdmins,canManageAdministrators=fa
   }
   function toggle(name:string) {setSelected(previous=>{const next=new Set(previous);next.has(name)?next.delete(name):next.add(name);return next;});}
   async function run(current:Job) {
-    if(!canManageAdministrators&&current.chunks.some(chunk=>chunk.mode==='admin'||chunk.entries.some(entry=>entry.role==='admin'))){setError('Pengelolaan akun Administrator khusus Super Admin.');return;}
+    if(!canManageAdministrators){setError('Pembuatan akun dan tautan massal khusus Super Admin.');return;}
     setBusy(true);setError('');setComplete(false);setProgress(0);setResults(emptyResult());
     const gathered=emptyResult();
     try {
@@ -70,12 +75,12 @@ export function PinBulkAccounts({adminCount,maxAdmins,canManageAdministrators=fa
   }
   async function start() {
     setError('');
-    if(group==='admin'&&!canManageAdministrators){setError('Pengelolaan akun Administrator khusus Super Admin.');return;}
+    if(!canManageAdministrators){setError('Pembuatan akun dan tautan massal khusus Super Admin.');return;}
     if(group==='admin'&&chosen.length>maxAdmins-adminCount){setError(`Tersedia ${Math.max(0,maxAdmins-adminCount)} slot admin. Kurangi guru yang dipilih.`);return;}
     const entries=chosen.map(row=>({name:row.name,role:group==='admin'?'admin' as const:row.role}));
     if(!entries.length){setError('Pilih minimal satu akun baru.');return;}
     const chunks:PinBulkChunk[]=[];
-    for(let index=0;index<entries.length;index+=chunkSize)chunks.push({operationId:crypto.randomUUID(),mode:group==='admin'?'admin':'staff',entries:entries.slice(index,index+chunkSize)});
+    for(let index=0;index<entries.length;index+=chunkSize)chunks.push({operationId:crypto.randomUUID(),mode:group==='admin'?'admin':'staff',...(staffScope?{staffScope}:{}),entries:entries.slice(index,index+chunkSize)});
     const planned={chunks,total:entries.length};
     try {sessionStorage.setItem(pendingKey,JSON.stringify(planned));}catch{/* PIN values are never stored in browser storage. */}
     setJob(planned);await run(planned);
@@ -85,9 +90,11 @@ export function PinBulkAccounts({adminCount,maxAdmins,canManageAdministrators=fa
     setExporting(true);setError('');
     try {await downloadPinBulkExcel(results.created);}catch{setError('Unduhan Excel belum berhasil. Coba unduh kembali.');}finally{setExporting(false);}
   }
+  if(!canManageAdministrators)return <p className="text-sm text-slate-600">Pembuatan akun dan tautan massal khusus Super Admin.</p>;
   return <section aria-label="Pembuatan akun massal" className="space-y-4 rounded-xl border border-emerald-200 bg-white p-4 sm:p-5">
     <div><h3 className="flex items-center gap-2 text-lg font-bold"><Users size={20} className="text-emerald-700"/>Buat akun massal</h3><p className="mt-1 text-sm text-slate-600">Administrator inti ditetapkan satu per satu dengan cakupan yang jelas. PIN acak 8 digit dibuat otomatis dan berbeda untuk setiap akun baru. Akun lama tetap memakai PIN yang sama.</p></div>
     {!job?<>
+      <label className="block text-sm font-semibold">Cakupan tautan<select value={staffScope} disabled={busy} onChange={event=>setStaffScope(event.target.value as AdministratorScope|'')} className="mt-1.5 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-base"><option value="">Semua penugasan · lintas program dikelola Super Admin</option>{ADMINISTRATOR_SCOPES.map(scope=><option key={scope.id} value={scope.id}>{scope.label.split(' · ')[1]}</option>)}</select></label>
       <label className="block text-sm font-semibold">Daftar akun<select value={group} disabled={loading} onChange={event=>chooseGroup(event.target.value as typeof group)} className="mt-1.5 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-base"><option value="staff">Semua guru & wali kelas</option><option value="guru">Guru</option><option value="wali_kelas">Wali kelas</option></select></label>
       {group==='admin'&&<p className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-950">Tetapkan tiga Administrator inti melalui Satu akun / ubah peran. Pengangkatan guru atau perubahan cakupan menghasilkan PIN baru otomatis.</p>}
       {loading?<p role="status" className="text-sm text-slate-500">Memuat master penugasan…</p>:<>

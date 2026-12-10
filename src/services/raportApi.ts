@@ -40,11 +40,12 @@ export interface SchoolMember { adminScope?:AdministratorScope; email: string; n
 export interface LoginLinkPreview { staffScope?:AdministratorScope;name: string; role: 'guru' | 'wali_kelas' | 'admin' }
 export interface PinAccount { staffScope?:AdministratorScope;adminScope?:AdministratorScope; id:string; name:string; role:SchoolMember['role']; slug:string; path:string; isSelf?:boolean }
 export const getPinAccounts=()=>request<{accounts:PinAccount[];adminCount:number;maxAdmins:number;canManageAdministrators:boolean;administratorScopes:Array<{scope:AdministratorScope;name:string}>}>('pin-accounts');
-export const savePinAccount=(account:{id?:string;name:string;role:SchoolMember['role'];resetPin?:boolean;adminScope?:AdministratorScope})=>request<{account:PinAccount;pin?:string}>('pin-accounts',account);
+export const savePinAccount=(account:{id?:string;name:string;role:SchoolMember['role'];resetPin?:boolean;adminScope?:AdministratorScope;staffScope?:AdministratorScope|''})=>request<{account:PinAccount;pin?:string}>('pin-accounts',account);
+export const recoverPinAccount=(id:string,action:'resetPin'|'repairLink')=>request<{account:PinAccount;pin?:string}>('pin-accounts',{id,[action]:true});
 export const changeOwnPin=(oldPin:string,newPin:string,confirmPin:string)=>request<{ok:true}>('pin-change',{oldPin,newPin,confirmPin});
 export const revokePinAccount=(id:string)=>request('pin-accounts',{id,revoke:true});
-export const getPinBulkCandidates=()=>request<{candidates:PinBulkCandidate[];chunkSize:number}>('pin-bulk-candidates');
-export interface PinBulkChunk { operationId:string; mode:'staff'|'admin'; entries:Array<{name:string;role:UserRole}> }
+export const getPinBulkCandidates=(staffScope?:AdministratorScope|'')=>request<{candidates:PinBulkCandidate[];chunkSize:number}>('pin-bulk-candidates'+(staffScope?'&staffScope='+encodeURIComponent(staffScope):''));
+export interface PinBulkChunk { operationId:string; mode:'staff'|'admin';staffScope?:AdministratorScope;  entries:Array<{name:string;role:UserRole}> }
 export const createPinBulk=(chunk:PinBulkChunk)=>request<PinBulkResult>('pin-bulk-create',chunk);
 export const previewPinLink=(slug:string)=>request<LoginLinkPreview>('pin-preview',{slug});
 export const getPinLinkedSession=async(slug:string)=>(await request<{user:AuthUser}>('pin-link-session',{slug})).user;

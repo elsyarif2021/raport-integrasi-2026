@@ -649,53 +649,54 @@ test('only Super Admin can grant, reset, demote or revoke Administrator accounts
   assert.equal((await call(db,'pin-accounts',owner,{id,revoke:true})).status,200);
 });
 
-test('ordinary administrators can still create and reset staff accounts and create staff in bulk',async()=>{
+test('only Super Admin creates staff accounts, candidates and bulk links; Administrator has recovery only',async()=>{
   const db=new SqliteD1();db.bulkKey='cd'.repeat(32);const operator=regularAdministrator(db);
-  const candidates=(await call(db,'pin-bulk-candidates',operator)).data.candidates;
-  const first=await call(db,'pin-accounts',operator,{name:candidates[0].name,role:candidates[0].role});
+  const candidates=(await call(db,'pin-bulk-candidates&staffScope=mukim')).data.candidates;
+  const candidate=candidates[0];
+  assert.equal((await call(db,'pin-bulk-candidates',operator)).status,403);
+  assert.equal((await call(db,'pin-accounts',operator,{name:candidate.name,role:candidate.role})).status,403);
+  const bulk={operationId:crypto.randomUUID(),mode:'staff',staffScope:'mukim',entries:[{name:candidate.name,role:candidate.role}]};
+  assert.equal((await call(db,'pin-bulk-create',operator,bulk)).status,403);
+  const first=await call(db,'pin-accounts',owner,{name:candidate.name,role:candidate.role,staffScope:'mukim'});
   assert.equal(first.status,200);assert.match(first.data.pin,/^\d{8}$/);
-  assert.equal((await call(db,'pin-accounts',operator,{id:first.data.account.id,name:candidates[0].name,role:candidates[0].role,resetPin:true})).status,200);
-  const bulk=await call(db,'pin-bulk-create',operator,{operationId:crypto.randomUUID(),mode:'staff',entries:[{name:candidates[1].name,role:candidates[1].role}]});
-  assert.equal(bulk.status,200);assert.equal(bulk.data.created.length,1);
+  const before=db.sql.prepare('SELECT id,name,role,login_name,staff_scope,slug FROM raport_pin_accounts WHERE id=?').get(first.data.account.id);
+  const reset=await call(db,'pin-accounts',operator,{id:first.data.account.id,resetPin:true});assert.equal(reset.status,200);assert.match(reset.data.pin,/^\d{8}$/);
+  assert.deepEqual(db.sql.prepare('SELECT id,name,role,login_name,staff_scope,slug FROM raport_pin_accounts WHERE id=?').get(first.data.account.id),before);
+  for(const input of [{id:first.data.account.id,name:candidate.name,role:candidate.role,resetPin:true},{id:first.data.account.id,revoke:true},{id:first.data.account.id,resetPin:true,staffScope:'fullday_sma'},{id:crypto.randomUUID(),resetPin:true}])assert.equal((await call(db,'pin-accounts',operator,input)).status,403);
+  assert.equal((await call(db,'pin-accounts',owner,{id:first.data.account.id,resetPin:true})).status,200);
+  assert.equal(db.sql.prepare('SELECT count(*) AS total FROM raport_pin_accounts').get()!.total,1);
 });
 
-test('a concurrent promotion cannot be overwritten or deleted by an ordinary administrator',async()=>{
-  for(const revoke of [false,true]){
-    const db=new SqliteD1(),operator=regularAdministrator(db);
-    const teacherName=(await call(db,'pin-bulk-candidates',operator)).data.candidates[0].name;
-    const seeded=await legacyPin(db,{name:teacherName,role:'guru',pin:'50719382'});
-    assert.equal(seeded.status,200);const id=seeded.data.account.id;
-    const before=db.sql.prepare('SELECT name,pin_hash FROM raport_pin_accounts WHERE id=?').get(id);
-    db.beforeWrite=()=>db.sql.prepare("UPDATE raport_pin_accounts SET role='admin' WHERE id=?").run(id);
-    const result=await call(db,'pin-accounts',operator,revoke?{id,revoke:true}:{id,name:teacherName,role:'guru'});
-    assert.equal(result.status,409);
-    const row=db.sql.prepare('SELECT name,role,pin_hash FROM raport_pin_accounts WHERE id=?').get(id)!;
-    assert.equal(row.role,'admin');assert.equal(row.name,before!.name);assert.equal(row.pin_hash,before!.pin_hash);
+test('a concurrent promotion or scope change cannot be overwritten by staff recovery',async()=>{
+  for(const race of ['role','staff','operator']){
+    const db=new SqliteD1();db.bulkKey='51'.repeat(32);const operator=regularAdministrator(db);
+    const candidate=(await call(db,'pin-bulk-candidates&staffScope=mukim')).data.candidates[0];
+    const seeded=await call(db,'pin-accounts',owner,{name:candidate.name,role:candidate.role,staffScope:'mukim'});assert.equal(seeded.status,200);const id=seeded.data.account.id;
+    const before=db.sql.prepare('SELECT name,pin_hash,slug FROM raport_pin_accounts WHERE id=?').get(id);
+    db.beforeWrite=()=>race==='role'?db.sql.prepare("UPDATE raport_pin_accounts SET role='admin' WHERE id=?").run(id):race==='staff'?db.sql.prepare("UPDATE raport_pin_accounts SET staff_scope='fullday_sma' WHERE id=?").run(id):db.sql.prepare("UPDATE raport_administrator_scopes SET scope='fullday_sma'").run();
+    const result=await call(db,'pin-accounts',operator,{id,resetPin:true,repairLink:true});assert.equal(result.status,409);
+    assert.deepEqual(db.sql.prepare('SELECT name,pin_hash,slug FROM raport_pin_accounts WHERE id=?').get(id),before);
   }
 });
 
-test('Administrator manages teacher and homeroom PIN links without gaining Super Admin authority',async()=>{
+test('Administrator recovers existing teacher and homeroom links without changing their authority',async()=>{
   const db=new SqliteD1();db.bulkKey='ef'.repeat(32);const operator=regularAdministrator(db);
-  const candidates=(await call(db,'pin-bulk-candidates',operator)).data.candidates;
+  const candidates=(await call(db,'pin-bulk-candidates&staffScope=mukim')).data.candidates;
   for(const role of ['guru','wali_kelas']){
     const candidate=candidates.find((row:any)=>row.role===role);assert.ok(candidate);
-    const created=await call(db,'pin-accounts',operator,{name:candidate.name,role});
-    assert.equal(created.status,200);const account=created.data.account;
-    assert.equal(account.path,'/#masuk='+account.slug);assert.match(created.data.pin,/^\d{8}$/);
-    const listed=(await call(db,'pin-accounts',operator)).data.accounts.find((row:any)=>row.id===account.id);
-    assert.equal(listed.path,account.path);assert.equal(listed.role,role);
-    const preview=await call(db,'pin-preview',null,{slug:account.slug});
-    assert.equal(preview.status,200);assert.equal(preview.data.name,candidate.name);assert.equal(preview.data.role,role);
-    const login=await call(db,'pin-login',null,{slug:account.slug,name:candidate.name,pin:created.data.pin});
-    assert.equal(login.status,200);assert.equal(login.data.user.role,role);assert.equal(login.data.user.isSuperAdmin,false);
-    const reset=await call(db,'pin-accounts',operator,{id:account.id,name:candidate.name,role,resetPin:true});
-    assert.equal(reset.status,200);assert.equal(reset.data.account.path,account.path);
+    const created=await call(db,'pin-accounts',owner,{name:candidate.name,role,staffScope:'mukim'});assert.equal(created.status,200);const account=created.data.account;
+    const listed=(await call(db,'pin-accounts',operator)).data.accounts.find((row:any)=>row.id===account.id);assert.equal(listed.path,account.path);
+    const login=await call(db,'pin-login',null,{slug:account.slug,pin:created.data.pin});assert.equal(login.status,200);
+    const reset=await call(db,'pin-accounts',operator,{id:account.id,resetPin:true});assert.equal(reset.status,200);assert.equal(reset.data.account.path,account.path);assert.notEqual(reset.data.pin,created.data.pin);
     assert.equal((await call(db,'pin-link-session',null,{slug:account.slug},undefined,login.cookie)).status,401);
-    assert.equal((await call(db,'pin-login',null,{slug:account.slug,name:candidate.name,pin:reset.data.pin})).status,200);
-    assert.equal((await call(db,'pin-accounts',operator,{id:account.id,revoke:true})).status,200);
+    assert.equal((await call(db,'pin-login',null,{slug:account.slug,pin:created.data.pin})).status,401);
+    const fresh=await call(db,'pin-login',null,{slug:account.slug,pin:reset.data.pin});assert.equal(fresh.status,200);
+    const repair=await call(db,'pin-accounts',operator,{id:account.id,repairLink:true});assert.equal(repair.status,200);assert.equal(repair.data.pin,undefined);assert.notEqual(repair.data.account.path,account.path);
     assert.equal((await call(db,'pin-preview',null,{slug:account.slug})).status,404);
+    assert.equal((await call(db,'pin-link-session',null,{slug:repair.data.account.slug},undefined,fresh.cookie)).status,401);
+    const recovered=await call(db,'pin-login',null,{slug:repair.data.account.slug,pin:reset.data.pin});assert.equal(recovered.status,200);assert.equal(recovered.data.user.role,role);assert.equal(recovered.data.user.staffScope,'mukim');assert.equal(recovered.data.user.isSuperAdmin,false);
+    assert.equal((await call(db,'pin-accounts',operator,{id:account.id,revoke:true})).status,403);
   }
-  assert.equal((await call(db,'pin-accounts',operator,{name:candidates[0].name,role:'super_admin',isSuperAdmin:true})).status,403);
   assert.equal((await call(db,'session',operator)).data.user.isSuperAdmin,false);
 });
 
@@ -736,7 +737,7 @@ test('unassigned legacy administrators fail closed until Super Admin assigns a s
   assert.equal(user.isSuperAdmin,false);assert.deepEqual(user.assignedClassIds,[]);assert.deepEqual(user.availableUnits,[]);
   assert.deepEqual((await call(db,'students',operator)).data.students,[]);
   assert.equal((await call(db,'save',operator,{changes:[{kind:'delete',id:'legacy_scope'}]})).status,403);
-  assert.equal((await call(db,'pin-bulk-candidates',operator)).data.candidates.length,0);
+  assert.equal((await call(db,'pin-bulk-candidates',operator)).status,403);
   assert.equal((await call(db,'master-data',operator)).data.subjects.length,0);
   assert.equal((await call(db,'members',owner,{email:operator.email,name:teacherName,role:'admin'})).status,400);
   assert.equal((await call(db,'members',owner,{email:operator.email,name:teacherName,role:'admin',adminScope:'mukim'})).status,200);
@@ -753,26 +754,21 @@ test('reassigning a core scope is read from the database and blocks an in-flight
   assert.equal((await call(db,'students')).data.students[0].name,'Santri Uji scope_race');
 });
 
-test('each core Administrator creates scope-bound staff links and cannot alter links from another scope',async()=>{
+test('each core Administrator only recovers Super Admin links inside their own scope',async()=>{
   for(const scope of ['mukim','fullday_smp','fullday_sma'] as const){
     const db=new SqliteD1();db.bulkKey='73'.repeat(32);const operator=regularAdministrator(db,scope);
-    const candidates=(await call(db,'pin-bulk-candidates',operator)).data.candidates;
-    assert.ok(candidates.length);
-    for(const row of candidates)assert.ok(permissions(row).user.assignedClassIds!.every(id=>classInAdministratorScope(scope,classes.get(id))));
-    assert.ok(candidates.some((row:any)=>row.role==='wali_kelas'));
-    const own=candidates.find((row:any)=>row.role==='wali_kelas');
-    const created=await call(db,'pin-accounts',operator,{name:own.name,role:own.role});assert.equal(created.status,200);assert.equal(created.data.account.staffScope,scope);
-    const login=await call(db,'pin-login',null,{slug:created.data.account.slug,pin:created.data.pin});assert.equal(login.status,200);
-    assert.equal(login.data.user.staffScope,scope);assert.ok(login.data.user.assignedClassIds.every((id:string)=>classInAdministratorScope(scope,classes.get(id))));
-    assert.ok(login.data.user.homeroomClassIds.length);
-    const all=(await call(db,'pin-bulk-candidates')).data.candidates;
-    const outside=all.find((row:any)=>permissions(row).user.assignedClassIds!.every(id=>!classInAdministratorScope(scope,classes.get(id))))!;assert.ok(outside);
-    const foreign=await call(db,'pin-accounts',owner,{name:outside.name,role:outside.role});assert.equal(foreign.status,200);
+    const candidates=(await call(db,'pin-bulk-candidates&staffScope='+scope)).data.candidates;
+    const own=candidates.find((row:any)=>row.role==='wali_kelas');assert.ok(own);
+    const created=await call(db,'pin-accounts',owner,{name:own.name,role:own.role,staffScope:scope});assert.equal(created.status,200);
+    assert.equal((await call(db,'pin-accounts',operator,{name:own.name,role:own.role,staffScope:scope})).status,403);
+    const reset=await call(db,'pin-accounts',operator,{id:created.data.account.id,resetPin:true});assert.equal(reset.status,200);
+    const login=await call(db,'pin-login',null,{slug:created.data.account.slug,pin:reset.data.pin});assert.equal(login.status,200);
+    assert.equal(login.data.user.staffScope,scope);assert.ok(login.data.user.assignedClassIds.every((id:string)=>classInAdministratorScope(scope,classes.get(id))));assert.ok(login.data.user.homeroomClassIds.length);
+    const other=scope==='mukim'?'fullday_sma':'mukim';
+    const candidate=(await call(db,'pin-bulk-candidates&staffScope='+other)).data.candidates[0];
+    const foreign=await call(db,'pin-accounts',owner,{name:candidate.name,role:candidate.role,staffScope:other});assert.equal(foreign.status,200);
     assert.equal((await call(db,'pin-accounts',operator)).data.accounts.some((row:any)=>row.id===foreign.data.account.id),false);
-    assert.equal((await call(db,'pin-accounts',operator,{id:foreign.data.account.id,name:own.name,role:own.role,resetPin:true})).status,403);
-    assert.equal((await call(db,'pin-accounts',operator,{id:foreign.data.account.id,revoke:true})).status,403);
-    assert.equal((await call(db,'pin-bulk-create',operator,{operationId:crypto.randomUUID(),mode:'staff',entries:[{name:outside.name,role:outside.role}]})).status,403);
-    assert.equal((await call(db,'pin-accounts',operator,{id:created.data.account.id,revoke:true})).status,200);
+    for(const action of ['resetPin','repairLink'])assert.equal((await call(db,'pin-accounts',operator,{id:foreign.data.account.id,[action]:true})).status,403);
   }
 });
 
@@ -810,21 +806,49 @@ test('teacher records created by a scoped Administrator cannot be changed or del
   assert.equal((await call(db,'master-data')).data.teachers.find((row:any)=>row.id===record.id).phone,'0812');
 });
 
-test('a shared teacher can receive separate scope-bound links and old bulk receipts cannot cross a reassignment',async()=>{
+test('Super Admin creates separate shared-teacher links and Administrators recover only the assigned program',async()=>{
   const db=new SqliteD1();db.bulkKey='84'.repeat(32);const operator=regularAdministrator(db);
-  const candidates=(await call(db,'pin-bulk-candidates',operator)).data.candidates;
+  const candidates=(await call(db,'pin-bulk-candidates&staffScope=mukim')).data.candidates;
   const shared=candidates.find((row:any)=>permissions({name:row.name,role:'guru'}).user.assignedClassIds!.some(id=>classInAdministratorScope('fullday_smp',classes.get(id))));assert.ok(shared);
-  const body={operationId:crypto.randomUUID(),mode:'staff',entries:[{name:shared.name,role:shared.role}]};
-  const mukim=await call(db,'pin-bulk-create',operator,body);assert.equal(mukim.status,200);assert.equal(mukim.data.created.length,1);
-  db.sql.prepare("UPDATE raport_administrator_scopes SET scope='fullday_smp' WHERE account_key=?").run('email:'+operator.email);
-  assert.equal((await call(db,'pin-bulk-create',operator,body)).status,409);
+  const body={operationId:crypto.randomUUID(),mode:'staff',staffScope:'mukim',entries:[{name:shared.name,role:shared.role}]};
+  const mukim=await call(db,'pin-bulk-create',owner,body);assert.equal(mukim.status,200);assert.equal(mukim.data.created.length,1);
+  assert.equal((await call(db,'pin-bulk-create',operator,body)).status,403);
   const wali=permissions({name:shared.name,role:'wali_kelas',staffScope:'fullday_smp'}).user.homeroomClassIds!.length>0;
-  const fd=await call(db,'pin-accounts',operator,{name:shared.name,role:wali?'wali_kelas':'guru'});assert.equal(fd.status,200);
-  assert.notEqual(fd.data.account.id,mukim.data.created[0].id);assert.notEqual(fd.data.pin,mukim.data.created[0].pin);
-  assert.equal((await call(db,'pin-accounts',operator,{id:mukim.data.created[0].id,revoke:true})).status,403);
-  for(const [scope,account,pin] of [['mukim',mukim.data.created[0],mukim.data.created[0].pin],['fullday_smp',fd.data.account,fd.data.pin]] as const){
-    const login=await call(db,'pin-login',null,{slug:new URL(account.path,'https://raport.test').hash.slice('#masuk='.length),pin});
-    assert.equal(login.status,200);assert.equal(login.data.user.staffScope,scope);
-    assert.ok(login.data.user.assignedClassIds.every((id:string)=>classInAdministratorScope(scope,classes.get(id))));
-  }
+  const fd=await call(db,'pin-accounts',owner,{name:shared.name,role:wali?'wali_kelas':'guru',staffScope:'fullday_smp'});assert.equal(fd.status,200);assert.notEqual(fd.data.account.id,mukim.data.created[0].id);
+  assert.equal((await call(db,'pin-accounts',operator,{id:fd.data.account.id,resetPin:true})).status,403);
+  db.sql.prepare("UPDATE raport_administrator_scopes SET scope='fullday_smp' WHERE account_key=?").run('email:'+operator.email);
+  assert.equal((await call(db,'pin-accounts',operator,{id:mukim.data.created[0].id,resetPin:true})).status,403);
+  assert.equal((await call(db,'pin-accounts',operator,{id:fd.data.account.id,resetPin:true})).status,200);
+  const global=await call(db,'pin-accounts',owner,{name:shared.name,role:'guru'});assert.equal(global.status,200);
+  assert.equal((await call(db,'pin-accounts',operator,{id:global.data.account.id,resetPin:true})).status,403);
+});
+
+test('Super Admin can create program-specific bulk links even when the teacher already has a global link',async()=>{
+  const db=new SqliteD1();db.bulkKey='96'.repeat(32);const operator=regularAdministrator(db,'fullday_smp');
+  const candidates=(await call(db,'pin-bulk-candidates&staffScope=fullday_smp')).data.candidates;
+  const chosen=candidates.find((row:any)=>row.role==='wali_kelas');assert.ok(chosen);
+  const global=await call(db,'pin-accounts',owner,{name:chosen.name,role:'guru'});assert.equal(global.status,200);
+  const body={operationId:crypto.randomUUID(),mode:'staff',staffScope:'fullday_smp',entries:[{name:chosen.name,role:chosen.role}]};
+  const created=await call(db,'pin-bulk-create',owner,body);assert.equal(created.status,200);assert.equal(created.data.created.length,1);
+  assert.notEqual(created.data.created[0].id,global.data.account.id);
+  assert.deepEqual((await call(db,'pin-bulk-create',owner,body)).data,created.data);
+  const account=(await call(db,'pin-accounts',operator)).data.accounts.find((row:any)=>row.id===created.data.created[0].id);assert.ok(account);assert.equal(account.staffScope,'fullday_smp');
+  assert.equal((await call(db,'pin-accounts',operator,{id:account.id,resetPin:true})).status,200);
+  assert.equal((await call(db,'pin-accounts',operator,{id:global.data.account.id,resetPin:true})).status,403);
+});
+
+test('repairing a damaged link keeps the account identity, PIN and assignments and works without the PIN-generation key',async()=>{
+  const db=new SqliteD1();db.bulkKey='a7'.repeat(32);const operator=regularAdministrator(db);
+  const candidate=(await call(db,'pin-bulk-candidates&staffScope=mukim')).data.candidates[0];
+  const created=await call(db,'pin-accounts',owner,{name:candidate.name,role:candidate.role,staffScope:'mukim'});assert.equal(created.status,200);
+  const oldLogin=await call(db,'pin-login',null,{slug:created.data.account.slug,pin:created.data.pin});assert.equal(oldLogin.status,200);
+  const id=created.data.account.id;
+  db.sql.prepare("UPDATE raport_pin_accounts SET slug='tautan rusak' WHERE id=?").run(id);
+  const before=db.sql.prepare('SELECT id,name,role,login_name,staff_scope,pin_hash,pin_salt,pin_fingerprint FROM raport_pin_accounts WHERE id=?').get(id);
+  db.bulkKey=undefined;
+  const repaired=await call(db,'pin-accounts',operator,{id,repairLink:true});assert.equal(repaired.status,200);assert.equal(repaired.data.pin,undefined);
+  assert.deepEqual(db.sql.prepare('SELECT id,name,role,login_name,staff_scope,pin_hash,pin_salt,pin_fingerprint FROM raport_pin_accounts WHERE id=?').get(id),before);
+  assert.equal((await call(db,'pin-link-session',null,{slug:repaired.data.account.slug},undefined,oldLogin.cookie)).status,401);
+  const login=await call(db,'pin-login',null,{slug:repaired.data.account.slug,pin:created.data.pin});assert.equal(login.status,200);assert.equal(login.data.user.staffScope,'mukim');
+  assert.equal((await call(db,'pin-accounts',operator,{id,repairLink:'yes'})).status,400);
 });

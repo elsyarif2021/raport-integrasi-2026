@@ -6,7 +6,7 @@ import { classes, permissions, type AccountIdentity } from './access';
 import type { StudentRecord, UserRole } from '../src/types';
 import { readLegacyZip } from './legacyImport';
 import { createLoginToken, findLinkedAccount } from './loginLinks';
-import { PinAuthError, changeOwnPin, clearPinSession, listPinAccounts, loginWithPin, pinAccountForSlug, readPinSession, saveAutomaticPinAccount, validatePinIdentity, writeWithAdminLimit } from './pinAuth';
+import { PinAuthError, changeOwnPin, clearPinSession, listPinAccounts, loginWithPin, pinAccountForSlug, readPinSession, recoverPinAccount, saveAutomaticPinAccount, validatePinIdentity, writeWithAdminLimit } from './pinAuth';
 import { revokeGoogleSession, type GoogleAdminIdentity } from './googleAdmin';
 import { createPinBulk, getPinBulkCandidates } from './pinBulk';
 
@@ -194,10 +194,9 @@ export async function handleApi(request: Request, env: Environment, googleContex
       }
     }
     if(action==='pin-bulk-candidates'||action==='pin-bulk-create') {
-      if(account.role!=='admin')forbidden();
-      if(action==='pin-bulk-candidates'&&request.method==='GET')return json(await getPinBulkCandidates(env.DB,account));
+      if(!canManageAdministratorAccounts(account))forbidden();
+      if(action==='pin-bulk-candidates'&&request.method==='GET'){const scope=url.searchParams.get('staffScope')??'';if(scope&&!validAdministratorScope(scope))invalid();return json(await getPinBulkCandidates(env.DB,account,scope||undefined));}
       if(action==='pin-bulk-create'&&request.method==='POST'){
-        if(!canManageAdministratorAccounts(account)&&(body.mode==='admin'||(Array.isArray(body.entries)&&body.entries.some((entry:any)=>entry?.role==='admin'))))forbidden();
         return json(await createPinBulk(env.DB,account.user_id,body,env.RAPORT_PIN_BULK_KEY,undefined,account));
       }
       return json({error:'Metode tidak tersedia.'},405);
@@ -210,11 +209,7 @@ export async function handleApi(request: Request, env: Environment, googleContex
         const administratorScopes=canManageAdministrators?(await env.DB.prepare(`SELECT s.scope,coalesce(p.name,m.name,i.name,'Akun belum tersedia') AS name FROM raport_administrator_scopes s LEFT JOIN raport_pin_accounts p ON s.account_key='pin:'||p.id LEFT JOIN raport_members m ON s.account_key='email:'||m.email LEFT JOIN raport_invitations i ON s.account_key='email:'||i.email`).all()).results:[];
         return json({...data,administratorScopes,accounts:data.accounts.filter(item=>canManageAdministrators||item.isSelf||canManageStaffInScope(account,item)),canManageAdministrators});
       }
-      if(!canManageAdministrators){
-        if(body.role==='admin')forbidden();
-        if(body.id){const previous=await env.DB.prepare('SELECT name,role,staff_scope AS staffScope FROM raport_pin_accounts WHERE id=?').bind(body.id).first<AccountIdentity>();if(!previous||!canManageStaffInScope(account,previous))forbidden();}
-        if(body.revoke!==true&&!canManageStaffInScope(account,{name:body.name,role:body.role,staffScope:account.adminScope}))forbidden();
-      }
+      if(!canManageAdministrators||body.repairLink===true||(body.resetPin===true&&!Object.hasOwn(body,'name')&&!Object.hasOwn(body,'role')))return json(await recoverPinAccount(env.DB,body,account,env.RAPORT_PIN_BULK_KEY));
       return json(await saveAutomaticPinAccount(env.DB,body,account.pinId,env.RAPORT_PIN_BULK_KEY,canManageAdministrators,account));
     }
     if (request.method === 'GET' && action === 'students') {

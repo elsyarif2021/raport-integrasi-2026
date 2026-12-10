@@ -87,3 +87,18 @@ test('bridge cookie compatibility fallback separates cookies without splitting E
  assert.match(cookies[0],/Expires=Thu, 01 Jan 1970 00:00:00 GMT/);
  assert.match(cookies[1],/^__Host-raport_google_session=a{64};/);
 });
+
+test('bridge forwards the validated staff-link scope and signs the exact scoped preview URL',async()=>{
+ let calls=0;
+ const bridge=createRaportBridge({key:()=>key,fetcher:async(input,init)=>{
+   calls++;const upstream=new Request(input,init),url=new URL(upstream.url);
+   assert.equal(url.searchParams.get('action'),'pin-bulk-candidates');
+   assert.ok(['mukim','fullday_smp','fullday_sma'].includes(url.searchParams.get('staffScope')!));
+   assert.equal(url.searchParams.has('isSuperAdmin'),false);
+   assert.equal(await verifiedProxyRequest(upstream,key),true);
+   return Response.json({candidates:[],chunkSize:5});
+ }});
+ for(const scope of ['mukim','fullday_smp','fullday_sma'])assert.equal((await bridge(request('pin-bulk-candidates&staffScope='+scope+'&isSuperAdmin=true'))).status,200);
+ assert.equal((await bridge(request('pin-bulk-candidates&staffScope=all'))).status,400);
+ assert.equal(calls,3);
+});
