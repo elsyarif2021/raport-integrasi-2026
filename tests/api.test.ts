@@ -251,7 +251,8 @@ test('three core administrator slots are shared across PIN and ChatGPT, excludin
   assert.equal(login.status,200);assert.equal(login.data.user.adminScope,'mukim');assert.equal(login.data.user.isSuperAdmin,false);
   assert.equal((await call(db,'pin-accounts',null,{id:accounts[0].id,revoke:true},undefined,login.cookie)).status,403);
   assert.equal((await call(db,'pin-accounts',owner,{id:accounts[2].id,revoke:true})).status,200);
-  assert.equal((await call(db,'members',owner,{email:'replacement@example.test',name:teacherName,role:'admin',adminScope:'fullday_sma'})).status,200);
+  assert.equal((await call(db,'members',owner,{email:'replacement@example.test',name:teacherName,role:'admin',adminScope:'fullday_sma'})).status,409);
+  assert.equal((await call(db,'pin-accounts',owner,{id:accounts[2].id,enabled:true})).status,200);
   assert.equal((await call(db,'pin-accounts')).data.adminCount,3);
   assert.equal(db.sql.prepare('SELECT count(*) AS total FROM raport_admin_guards').get()!.total,0);
   db.sql.close();
@@ -853,7 +854,7 @@ test('repairing a damaged link keeps the account identity, PIN and assignments a
   assert.equal((await call(db,'pin-accounts',operator,{id,repairLink:'yes'})).status,400);
 });
 
-test('bulk deactivation is owner-only, atomic and removes only selected staff PIN sessions',async()=>{
+test('bulk status changes are owner-only, atomic and preserve assigned accounts',async()=>{
   const db=new SqliteD1();
   const insert=db.sql.prepare('INSERT INTO raport_pin_accounts(id,name,login_name,slug,role,pin_hash,pin_salt,created_at) VALUES (?,?,?,?,?,?,?,?)');
   const ids=Array.from({length:4},()=>crypto.randomUUID());
@@ -872,7 +873,40 @@ test('bulk deactivation is owner-only, atomic and removes only selected staff PI
   const result=await call(db,'pin-accounts',owner,{revokeIds:[a,b]});
   assert.equal(result.status,200);
   assert.deepEqual(result.data,{ok:true,count:2});
-  assert.deepEqual(db.sql.prepare('SELECT id FROM raport_pin_accounts ORDER BY id').all().map(r=>r.id),[untouched,admin].sort());
+  assert.deepEqual(db.sql.prepare('SELECT id FROM raport_pin_accounts ORDER BY id').all().map(r=>r.id),ids.sort());
   assert.deepEqual(db.sql.prepare('SELECT account_id FROM raport_pin_sessions ORDER BY account_id').all().map(r=>r.account_id),[untouched,admin].sort());
   assert.equal((await call(db,'pin-accounts',owner,{revokeIds:[a,b]})).status,409);
+  const status=async()=>Object.fromEntries((await call(db,'pin-accounts')).data.accounts.map((account:any)=>[account.id,account.active]));
+  assert.equal((await status())[a],false);
+  assert.equal((await status())[b],false);
+  assert.equal((await status())[untouched],true);
+  assert.equal((await call(db,'pin-accounts',owner,{ids:[a,untouched],enabled:true})).status,409);
+  assert.equal((await status())[a],false);
+  assert.deepEqual((await call(db,'pin-accounts',owner,{ids:[a,b],enabled:true})).data,{ok:true,count:2});
+  assert.equal((await status())[a],true);
+  assert.equal((await status())[b],true);
+  assert.equal(count('raport_pin_sessions'),2);
+
+});
+
+test('single suspension blocks login and preview, restores original link and PIN without reviving old sessions', async()=>{
+  const db=new SqliteD1();
+  const pin='561093';
+  const created=await legacyPin(db,{name:teacherName,role:'guru',pin});
+  assert.equal(created.status,200);
+  const account=created.data.account;
+  const signed=await call(db,'pin-login',null,{slug:account.slug,pin});
+  assert.equal(signed.status,200);
+  const oldCookie=signed.cookie;
+  assert.equal((await call(db,'pin-accounts',owner,{id:account.id,enabled:false})).status,200);
+  assert.equal((await call(db,'pin-preview',null,{slug:account.slug})).status,404);
+  assert.equal((await call(db,'pin-login',null,{slug:account.slug,pin})).status,401);
+  const inactive=await call(db,'session',null,undefined,undefined,oldCookie);
+  assert.equal(inactive.data.user??null,null);
+  assert.equal((await call(db,'pin-accounts',owner,{id:account.id,enabled:true})).status,200);
+  assert.equal((await call(db,'pin-preview',null,{slug:account.slug})).status,200);
+  assert.equal((await call(db,'session',null,undefined,undefined,oldCookie)).data.user??null,null);
+  assert.equal((await call(db,'pin-login',null,{slug:account.slug,pin})).status,200);
+  db.beforeSessionWrite=()=>db.sql.prepare('INSERT INTO raport_pin_suspensions(account_id,suspended_at) VALUES (?,?)').run(account.id,Date.now());
+  assert.equal((await call(db,'pin-login',null,{slug:account.slug,pin})).status,401);
 });

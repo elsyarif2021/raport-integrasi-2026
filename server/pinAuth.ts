@@ -77,32 +77,50 @@ export async function writeWithAdminLimit(db:D1Database,kind:'pin'|'email',id:st
   }
 }
 
+// Runtime bootstrap is idempotent for existing D1 deployments. An absent row means active.
+const suspensionSchema=new WeakMap<D1Database,Promise<unknown>>();
+function prepareSuspensions(db:D1Database){
+  const existing=suspensionSchema.get(db);
+  if(existing)return existing;
+  const init=db.prepare('CREATE TABLE IF NOT EXISTS raport_pin_suspensions (account_id TEXT PRIMARY KEY NOT NULL REFERENCES raport_pin_accounts(id) ON DELETE CASCADE, suspended_at INTEGER NOT NULL)').run().catch(error=>{suspensionSchema.delete(db);throw error;});
+  suspensionSchema.set(db,init);
+  return init;
+}
+const activePin=(account:string)=>`NOT EXISTS (SELECT 1 FROM raport_pin_suspensions disabled WHERE disabled.account_id=${account})`;
+
 export async function pinAccountForSlug(db:D1Database,slug:unknown) {
   if(!validPinSlug(slug))return null;
-  return db.prepare('SELECT id,name,role,slug,staff_scope AS staffScope FROM raport_pin_accounts WHERE slug=?').bind(slug).first<Pick<PinAccount,'id'|'name'|'role'|'slug'|'adminScope'|'staffScope'>>();
+  await prepareSuspensions(db);
+  return db.prepare(`SELECT id,name,role,slug,staff_scope AS staffScope FROM raport_pin_accounts WHERE slug=? AND ${activePin('raport_pin_accounts.id')}`).bind(slug).first<Pick<PinAccount,'id'|'name'|'role'|'slug'|'adminScope'|'staffScope'>>();
 }
 export async function listPinAccounts(db:D1Database,currentId?:string) {
-  const rows=await db.prepare(`SELECT a.id,a.name,a.role,a.slug,a.staff_scope AS staffScope,s.scope AS adminScope FROM raport_pin_accounts a LEFT JOIN raport_administrator_scopes s ON s.account_key='pin:'||a.id ORDER BY a.name`).all<Pick<PinAccount,'id'|'name'|'role'|'slug'|'adminScope'|'staffScope'>>();
-  return {accounts:rows.results.map(row=>({...row,path:'/#masuk='+row.slug,isSelf:row.id===currentId})),adminCount:await getAdminCount(db),maxAdmins:MAX_ADMINS};
+  await prepareSuspensions(db);
+  const rows=await db.prepare(`SELECT a.id,a.name,a.role,a.slug,a.staff_scope AS staffScope,s.scope AS adminScope,d.suspended_at AS suspendedAt FROM raport_pin_accounts a LEFT JOIN raport_administrator_scopes s ON s.account_key='pin:'||a.id LEFT JOIN raport_pin_suspensions d ON d.account_id=a.id ORDER BY a.name`).all<Pick<PinAccount,'id'|'name'|'role'|'slug'|'adminScope'|'staffScope'>&{suspendedAt:number|null}>();
+  return {accounts:rows.results.map(({suspendedAt,...row})=>({...row,path:'/#masuk='+row.slug,isSelf:row.id===currentId,active:suspendedAt===null})),adminCount:await getAdminCount(db),maxAdmins:MAX_ADMINS};
 }
 
-export async function revokeStaffPinAccounts(db:D1Database,raw:unknown,operator:AccountIdentity,currentId?:string) {
-  if(operator.role!=='admin'||operator.isSuperAdmin!==true)throw new PinAuthError(403,'Nonaktifkan massal khusus Super Admin.');
-  if(!Array.isArray(raw)||raw.length<1||raw.length>75||!raw.every(id=>typeof id==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id))||new Set(raw).size!==raw.length)
-    throw new PinAuthError(400,'Pilih 1–75 akun guru atau wali kelas yang berbeda.');
+export async function setPinAccountStatus(db:D1Database,raw:unknown,active:unknown,bulk:boolean,operator:AccountIdentity|undefined,currentId?:string) {
+  if(operator?.role!=='admin'||operator.isSuperAdmin!==true)throw new PinAuthError(403,'Perubahan status akun khusus Super Admin.');
+  if(typeof active!=='boolean'||!Array.isArray(raw)||raw.length<1||raw.length>(bulk?75:1)
+    ||!raw.every(id=>typeof id==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id))||new Set(raw).size!==raw.length)
+    throw new PinAuthError(400,bulk?'Pilih 1–75 akun guru atau wali kelas yang berbeda.':'Pilih satu akun yang valid.');
   const ids=raw as string[];
-  if(currentId&&ids.includes(currentId))throw new PinAuthError(403,'Akun sendiri tidak dapat dinonaktifkan.');
+  if(currentId&&ids.includes(currentId))throw new PinAuthError(403,'Status akun sendiri tidak dapat diubah.');
+  await prepareSuspensions(db);
   const slots=ids.map(()=>'?').join(',');
   const guard=crypto.randomUUID();
+  const desiredPredicate=active?`NOT (${activePin('a.id')})`:activePin('a.id');
+  const roles=bulk?" AND a.role IN ('guru','wali_kelas')":'';
   try{
     await db.batch([
-      db.prepare(`INSERT INTO raport_write_guards(id,valid) VALUES(?,CASE WHEN (SELECT COUNT(*) FROM raport_pin_accounts WHERE id IN (${slots}) AND role IN ('guru','wali_kelas'))=? THEN 1 ELSE 0 END)`).bind(guard,...ids,ids.length),
+      db.prepare(`INSERT INTO raport_write_guards(id,valid) VALUES(?,CASE WHEN (SELECT COUNT(*) FROM raport_pin_accounts a WHERE a.id IN (${slots})${roles} AND ${desiredPredicate})=? THEN 1 ELSE 0 END)`).bind(guard,...ids,ids.length),
       db.prepare(`DELETE FROM raport_pin_sessions WHERE account_id IN (${slots})`).bind(...ids),
-      db.prepare(`DELETE FROM raport_pin_accounts WHERE id IN (${slots}) AND role IN ('guru','wali_kelas')`).bind(...ids),
+      active?db.prepare(`DELETE FROM raport_pin_suspensions WHERE account_id IN (${slots})`).bind(...ids)
+        :db.prepare(`INSERT INTO raport_pin_suspensions(account_id,suspended_at) SELECT id,? FROM raport_pin_accounts WHERE id IN (${slots})`).bind(Date.now(),...ids),
       db.prepare('DELETE FROM raport_write_guards WHERE id=?').bind(guard),
     ]);
   }catch(error){
-    if(String(error).includes('raport_write_conflict'))throw new PinAuthError(409,'Ada akun yang sudah berubah atau bukan guru/wali kelas. Tidak ada akun yang dinonaktifkan. Muat ulang daftar.');
+    if(String(error).includes('raport_write_conflict'))throw new PinAuthError(409,'Pilihan akun atau statusnya sudah berubah. Tidak ada perubahan. Muat ulang daftar.');
     throw error;
   }
   return {ok:true,count:ids.length};
@@ -121,12 +139,7 @@ export async function savePinAccount(db:D1Database,input:Record<string,unknown>,
   const previous=await db.prepare(`SELECT a.id,a.name,a.role,a.login_name,a.slug,a.pin_hash,a.pin_salt,a.pin_fingerprint,a.staff_scope AS staffScope,s.scope AS adminScope FROM raport_pin_accounts a LEFT JOIN raport_administrator_scopes s ON s.account_key='pin:'||a.id WHERE a.id=?`).bind(id).first<PinAccount>();
   if(input.id && !previous)throw new PinAuthError(404,'Akun tidak ditemukan.');
   if(!canManageAdministrators&&(previous?.role==='admin'||input.role==='admin'))throw administratorDenied();
-  if(input.revoke===true) {
-    if(id===currentId)throw new PinAuthError(403,'Akun admin yang sedang digunakan tidak dapat dinonaktifkan sendiri.');
-    try{await db.batch(protectAdministratorScope(db,operator,protectAdministratorTarget(db,id,canManageAdministrators,[...administratorScopeCommands(db,'pin:'+id),db.prepare('DELETE FROM raport_pin_sessions WHERE account_id=?').bind(id),db.prepare('DELETE FROM raport_pin_accounts WHERE id=?').bind(id)],previous?.staffScope)));}
-    catch(error){if(String(error).includes('raport_write_conflict'))throw new PinAuthError(409,'Peran akun baru saja berubah. Muat ulang sebelum mengelola akun.');throw error;}
-    return {ok:true};
-  }
+  if(input.revoke===true){await setPinAccountStatus(db,[id],false,false,operator,currentId);return {ok:true};}
   const role=input.role as UserRole;
   const adminScope=role==='admin'?input.adminScope:undefined;
   if(role==='admin'&&!validAdministratorScope(adminScope))throw new PinAuthError(400,'Pilih cakupan Administrator inti: Mukim, Full Day SMP, atau Full Day SMA.');
@@ -193,7 +206,8 @@ export async function recoverPinAccount(db:D1Database,input:Record<string,unknow
   if(!operator||operator.role!=='admin'||Object.keys(input).some(key=>!['id','resetPin','repairLink'].includes(key))||typeof input.id!=='string')throw new PinAuthError(403,'Administrator hanya memulihkan link atau PIN akun guru/wali kelas yang sudah dibuat Super Admin.');
   if(input.resetPin!==undefined&&typeof input.resetPin!=='boolean'||input.repairLink!==undefined&&typeof input.repairLink!=='boolean')throw new PinAuthError(400,'Pilih tindakan pemulihan yang benar.');
   if(input.resetPin!==true&&input.repairLink!==true)throw new PinAuthError(400,'Pilih reset PIN atau perbaiki link.');
-  const previous=await db.prepare('SELECT id,name,role,slug,pin_hash,pin_salt,pin_fingerprint,staff_scope AS staffScope FROM raport_pin_accounts WHERE id=?').bind(input.id).first<PinAccount>();
+  await prepareSuspensions(db);
+  const previous=await db.prepare(`SELECT id,name,role,slug,pin_hash,pin_salt,pin_fingerprint,staff_scope AS staffScope FROM raport_pin_accounts WHERE id=? AND ${activePin('raport_pin_accounts.id')}`).bind(input.id).first<PinAccount>();
   if(!previous||!canManageStaffInScope(operator,previous))throw new PinAuthError(403,'Akun guru/wali kelas tidak ditemukan dalam cakupan pemulihan Anda.');
   let pin:string|undefined;
   let salt=previous.pin_salt,pinHash=previous.pin_hash,fingerprint=previous.pin_fingerprint??null;
@@ -211,7 +225,7 @@ export async function recoverPinAccount(db:D1Database,input:Record<string,unknow
   const slug=input.repairLink===true?createPinSlug(previous.name):previous.slug;
   const guard=crypto.randomUUID();
   try{await db.batch(protectAdministratorScope(db,operator,[
-    db.prepare(`INSERT INTO raport_write_guards(id,valid) VALUES(?,CASE WHEN EXISTS(SELECT 1 FROM raport_pin_accounts WHERE id=? AND name=? AND role=? AND coalesce(staff_scope,'')=? AND slug=? AND pin_hash=? AND pin_salt=?) THEN 1 ELSE 0 END)`)
+    db.prepare(`INSERT INTO raport_write_guards(id,valid) VALUES(?,CASE WHEN EXISTS(SELECT 1 FROM raport_pin_accounts WHERE id=? AND name=? AND role=? AND coalesce(staff_scope,'')=? AND slug=? AND pin_hash=? AND pin_salt=? AND ${activePin('raport_pin_accounts.id')}) THEN 1 ELSE 0 END)`)
       .bind(guard,previous.id,previous.name,previous.role,previous.staffScope??'',previous.slug,previous.pin_hash,previous.pin_salt),
     db.prepare('UPDATE raport_pin_accounts SET slug=?,pin_hash=?,pin_salt=?,pin_fingerprint=? WHERE id=?').bind(slug,pinHash,salt,fingerprint,previous.id),
     db.prepare('DELETE FROM raport_pin_sessions WHERE account_id=?').bind(previous.id),
@@ -268,8 +282,9 @@ function tokenFromCookie(request:Request) {
 export async function readPinSession(request:Request,db:D1Database) {
   const token=tokenFromCookie(request);
   if(!token)return null;
+  await prepareSuspensions(db);
   return db.prepare(`SELECT account.id,account.name,account.role,account.slug,account.staff_scope AS staffScope,scope.scope AS adminScope FROM raport_pin_sessions AS session
-    JOIN raport_pin_accounts AS account ON account.id=session.account_id LEFT JOIN raport_administrator_scopes AS scope ON scope.account_key='pin:'||account.id WHERE session.token_hash=? AND session.expires_at>?`)
+    JOIN raport_pin_accounts AS account ON account.id=session.account_id LEFT JOIN raport_administrator_scopes AS scope ON scope.account_key='pin:'||account.id WHERE session.token_hash=? AND session.expires_at>? AND ${activePin('account.id')}`)
     .bind(await digest(token),Date.now()).first<Pick<PinAccount,'id'|'name'|'role'|'slug'|'adminScope'|'staffScope'>>();
 }
 export async function clearPinSession(request:Request,db:D1Database) {
@@ -289,10 +304,11 @@ async function reserveAttempt(db:D1Database,bucket:string,limit:number) {
   if(attempts>limit)throw new PinAuthError(429,'Terlalu banyak percobaan masuk. Coba lagi dalam 15 menit atau minta admin mengganti PIN.');
 }
 export async function loginWithPin(request:Request,db:D1Database,input:Record<string,unknown>) {
+  await prepareSuspensions(db);
   const name=typeof input.name==='string'?pinLoginName(input.name).slice(0,200):'';
   const account=input.slug!==undefined
-    ? validPinSlug(input.slug)?await db.prepare('SELECT id,name,role,login_name,slug,pin_hash,pin_salt FROM raport_pin_accounts WHERE slug=?').bind(input.slug).first<PinAccount>():null
-    : name?await db.prepare('SELECT id,name,role,login_name,slug,pin_hash,pin_salt FROM raport_pin_accounts WHERE login_name=?').bind(name).first<PinAccount>():null;
+    ? validPinSlug(input.slug)?await db.prepare(`SELECT id,name,role,login_name,slug,pin_hash,pin_salt FROM raport_pin_accounts WHERE slug=? AND ${activePin('raport_pin_accounts.id')}`).bind(input.slug).first<PinAccount>():null
+    : name?await db.prepare(`SELECT id,name,role,login_name,slug,pin_hash,pin_salt FROM raport_pin_accounts WHERE login_name=? AND ${activePin('raport_pin_accounts.id')}`).bind(name).first<PinAccount>():null;
   const client=await digest('client:'+(request.headers.get('cf-connecting-ip')||'unknown'));
   const accountBucket=await digest(account?'account:'+account.id:'unknown:'+name);
   await reserveAttempt(db,client,25);
@@ -306,7 +322,7 @@ export async function loginWithPin(request:Request,db:D1Database,input:Record<st
     db.prepare('DELETE FROM raport_pin_attempts WHERE reset_at<?').bind(Date.now()-86400000),
     db.prepare('DELETE FROM raport_pin_attempts WHERE bucket=?').bind(accountBucket),
     db.prepare(`INSERT INTO raport_pin_sessions (token_hash,account_id,expires_at) SELECT ?,id,? FROM raport_pin_accounts
-      WHERE id=? AND pin_hash=? AND pin_salt=?`).bind(await digest(token),Date.now()+SESSION_SECONDS*1000,account.id,account.pin_hash,account.pin_salt),
+      WHERE id=? AND pin_hash=? AND pin_salt=? AND ${activePin('raport_pin_accounts.id')}`).bind(await digest(token),Date.now()+SESSION_SECONDS*1000,account.id,account.pin_hash,account.pin_salt),
   ];
   if(oldToken)commands.push(db.prepare('DELETE FROM raport_pin_sessions WHERE token_hash=?').bind(await digest(oldToken)));
   commands.push(db.prepare(`SELECT a.name,a.role,a.staff_scope AS staffScope,s.scope AS adminScope FROM raport_pin_accounts a LEFT JOIN raport_administrator_scopes s ON s.account_key='pin:'||a.id WHERE a.id=?`).bind(account.id));
