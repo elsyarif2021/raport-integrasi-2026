@@ -13,7 +13,7 @@ function storedJob(canManageAdministrators:boolean):Job|null {
     const parsed=JSON.parse(sessionStorage.getItem(pendingKey)||'null');
     if(!parsed||!Array.isArray(parsed.chunks)||parsed.chunks.length<1||parsed.chunks.length>100)return null;
     const valid=parsed.chunks.every((chunk:PinBulkChunk)=>typeof chunk.operationId==='string'&&/^[a-f0-9-]{36}$/.test(chunk.operationId)&&['staff','admin'].includes(chunk.mode)&&Array.isArray(chunk.entries)&&chunk.entries.length>0&&chunk.entries.length<=5&&chunk.entries.every(entry=>typeof entry.name==='string'&&entry.name.length<=200&&['guru','wali_kelas','admin'].includes(entry.role)));
-    if(!canManageAdministrators&&parsed.chunks.some((chunk:PinBulkChunk)=>chunk.mode==='admin'||chunk.entries.some(entry=>entry.role==='admin')))return null;
+    if(parsed.chunks.some((chunk:PinBulkChunk)=>chunk.mode==='admin'||chunk.entries.some(entry=>entry.role==='admin')))return null;
     return valid&&parsed.total===parsed.chunks.reduce((total:number,chunk:PinBulkChunk)=>total+chunk.entries.length,0)?parsed:null;
   }catch{return null;}
 }
@@ -86,9 +86,9 @@ export function PinBulkAccounts({adminCount,maxAdmins,canManageAdministrators=fa
     try {await downloadPinBulkExcel(results.created);}catch{setError('Unduhan Excel belum berhasil. Coba unduh kembali.');}finally{setExporting(false);}
   }
   return <section aria-label="Pembuatan akun massal" className="space-y-4 rounded-xl border border-emerald-200 bg-white p-4 sm:p-5">
-    <div><h3 className="flex items-center gap-2 text-lg font-bold"><Users size={20} className="text-emerald-700"/>Buat akun massal</h3><p className="mt-1 text-sm text-slate-600">PIN acak 8 digit dibuat otomatis dan berbeda untuk setiap akun baru. Akun lama tetap memakai PIN yang sama.</p></div>
+    <div><h3 className="flex items-center gap-2 text-lg font-bold"><Users size={20} className="text-emerald-700"/>Buat akun massal</h3><p className="mt-1 text-sm text-slate-600">Administrator inti ditetapkan satu per satu dengan cakupan yang jelas. PIN acak 8 digit dibuat otomatis dan berbeda untuk setiap akun baru. Akun lama tetap memakai PIN yang sama.</p></div>
     {!job?<>
-      <label className="block text-sm font-semibold">Daftar akun<select value={group} disabled={loading} onChange={event=>chooseGroup(event.target.value as typeof group)} className="mt-1.5 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-base"><option value="staff">Semua guru & wali kelas</option><option value="guru">Guru</option><option value="wali_kelas">Wali kelas</option>{canManageAdministrators&&<option value="admin">Administrator</option>}</select></label>
+      <label className="block text-sm font-semibold">Daftar akun<select value={group} disabled={loading} onChange={event=>chooseGroup(event.target.value as typeof group)} className="mt-1.5 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-base"><option value="staff">Semua guru & wali kelas</option><option value="guru">Guru</option><option value="wali_kelas">Wali kelas</option></select></label>
       {group==='admin'&&<p className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-950">Pilih admin dari data guru. Akun guru yang sudah ada memakai PIN dan link yang sama, lalu masuk ulang untuk mengaktifkan peran admin. Akun baru mendapat PIN otomatis.</p>}
       {loading?<p role="status" className="text-sm text-slate-500">Memuat master penugasan…</p>:<>
         <label className="block text-sm font-semibold">Cari guru<input type="search" value={query} onChange={event=>setQuery(event.target.value)} placeholder="Ketik nama guru" className="mt-1.5 block w-full rounded-lg border border-slate-300 px-3 py-2.5 text-base"/></label>

@@ -1,3 +1,4 @@
+import {MasterDataManager} from './components/MasterDataManager';
 import {mergeMissingClasses} from './utils/classCatalog';
 import { getSession, getStudents, logout, saveChanges, importLegacyZip, previewLoginLink, getLinkedSession, previewPinLink, getPinLinkedSession, RaportApiError, type LoginLinkPreview, type StudentChange } from './services/raportApi';
 import { readLoginLinkToken, readPinLinkSlug } from './utils/loginLink';
@@ -898,8 +899,8 @@ export default function App() {
           <OwnerProfileView user={currentUser} onUpdated={setCurrentUser} beforeSave={flushChanges}/>
         ) : activeTab==='pin'&&currentUser.loginMethod==='pin'? (
           <ChangePinView name={currentUser.name} beforeChange={flushChanges} onChanged={()=>{setStudents([]);setAccessMessage('');setPersonalLink({name:currentUser.name,role:currentUser.role});setLoginNotice('PIN berhasil diubah. Silakan masuk kembali dengan PIN baru.');setCurrentUser(null);}}/>
-        ) : !isAdmin && filteredClassesForUser.length === 0 ? (
-          <div role="status" className="rounded-xl border border-stone-200 bg-white p-8 text-center text-stone-600">Belum ada kelas yang ditugaskan untuk fitur ini. Hubungi administrator sekolah untuk memeriksa penugasan Anda.</div>
+        ) : filteredClassesForUser.length === 0 && activeTab!=='accounts' ? (
+          <div role="status" className="rounded-xl border border-stone-200 bg-white p-8 text-center text-stone-600">Belum ada kelas atau cakupan akses untuk fitur ini. Hubungi Super Admin untuk menetapkan cakupan atau penugasan Anda.</div>
         ) : activeTab === 'settings' && isAdmin ? (
           <SettingsModal embedded isOpen onClose={() => setActiveTab('raport')} config={config} onSave={handleSaveConfig} />
         ) : activeTab === 'design' && isAdmin ? (
@@ -948,20 +949,10 @@ export default function App() {
           />
         ) : activeTab === 'muatan' ? (
           /* View: Muatan Mata Pelajaran (Matriks Lengkap 13 Kolom Sesuai Dokumen Kurikulum) */
-          <MuatanMataPelajaranView
-            onNavigateToGrading={(cId) => {
-              setSelectedClassId(cId);
-              setActiveTab('guru');
-            }}
-          />
+          <div className="space-y-6"><MasterDataManager key="subjects" kind="subject" classes={classSelection.scopedClasses} beforeSave={flushChanges} onUpdated={applyMasterData}/>{currentUser.isSuperAdmin===true&&<details className="rounded-2xl border border-slate-200 bg-white p-5"><summary className="cursor-pointer text-base font-semibold text-emerald-900">Lihat matriks kurikulum acuan</summary><div className="mt-5"><MuatanMataPelajaranView onNavigateToGrading={cId=>{setSelectedClassId(cId);setActiveTab("guru");}}/></div></details>}</div>
         ) : activeTab === 'databaseGuru' ? (
           /* View: Database Guru Mata Pelajaran (63 Mapel SMA, SMP, TMMIA) */
-          <TeacherDatabaseView
-            onNavigateToGrading={(cId) => {
-              if (cId) setSelectedClassId(cId);
-              setActiveTab('guru');
-            }}
-          />
+          <div className="space-y-6"><MasterDataManager key="teachers" kind="teacher" adminScope={currentUser.adminScope} classes={classSelection.scopedClasses} beforeSave={flushChanges} onUpdated={applyMasterData}/>{currentUser.isSuperAdmin===true&&<details className="rounded-2xl border border-slate-200 bg-white p-5"><summary className="cursor-pointer text-base font-semibold text-emerald-900">Lihat referensi penugasan guru dan jadwal</summary><div className="mt-5"><TeacherDatabaseView onNavigateToGrading={cId=>{if(cId)setSelectedClassId(cId);setActiveTab("guru");}}/></div></details>}</div>
         ) : activeTab === 'guru' ? (
           /* View 1: Guru Pilih Kelas -> Tampil Siswa -> Pilih Mapel Yang Diajar */
           <TeacherGradingView

@@ -1,4 +1,7 @@
+import {validAdministratorScope} from '../src/utils/administratorScope.js';
+import {administratorScopeCommands,canManageStaffInScope,protectAdministratorScope,readAdministratorScope} from './administratorScopes.js';
 import {canManageAdministratorAccounts} from '../src/utils/accountPermissions.js';
+import { MasterDataError, readMasterData, scopeMasterData, writeMasterData } from './masterData';
 import { classes, permissions, type AccountIdentity } from './access';
 import type { StudentRecord, UserRole } from '../src/types';
 import { readLegacyZip } from './legacyImport';
@@ -9,7 +12,7 @@ import { createPinBulk, getPinBulkCandidates } from './pinBulk';
 
 export interface Environment { DB: D1Database; ASSETS: Fetcher; RAPORT_PIN_BULK_KEY?:string }
 type Member = AccountIdentity & { user_id: string; email: string; loginMethod?: 'pin' | 'chatgpt' | 'google' | 'password'; pinId?: string; isSuperAdmin?:boolean };
-const OWNER_EMAILS = new Set(['lionxmumtaz@gmail.com', 'liyazsyarifuddin@gmail.com']);
+const OWNER_EMAILS = new Set(['lionxmumtaz@gmail.com','liyazsyarifuddin@gmail.com']);
 const roles = new Set(['admin', 'guru', 'wali_kelas']);
 const attitudes = new Set(['', 'Sangat Baik', 'Baik', 'Cukup', 'Perlu Bimbingan']);
 const identifier = (value: unknown): value is string => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(value) && !Object.hasOwn(Object.prototype, value) && value !== 'prototype';
@@ -37,12 +40,13 @@ async function memberFor(request: Request, db: D1Database): Promise<Member | nul
     await db.prepare('INSERT OR IGNORE INTO raport_members (user_id,email,name,role) SELECT ?,email,name,role FROM raport_invitations WHERE email = ?').bind(userId,email).run();
   }
   if (!account) account = await db.prepare('SELECT user_id, email, name, role FROM raport_members WHERE user_id = ?').bind(userId).first<Member>();
+  if(account?.role==='admin'){account.scopeAccountKey='email:'+account.email;account.adminScope=await readAdministratorScope(db,account.scopeAccountKey);}
   return account ? {...account,loginMethod:'chatgpt',isSuperAdmin:account.role==='admin'&&(OWNER_EMAILS.has(account.email.toLowerCase()))} : null;
 }
 
 async function accountFor(request: Request, db: D1Database, googleAccount?:GoogleAdminIdentity|null): Promise<Member | null> {
   const pinAccount=await readPinSession(request,db);
-  if(pinAccount)return {...pinAccount,user_id:'pin:'+pinAccount.id,email:'',pinId:pinAccount.id,loginMethod:'pin'};
+  if(pinAccount)return {...pinAccount,user_id:'pin:'+pinAccount.id,email:'',pinId:pinAccount.id,scopeAccountKey:'pin:'+pinAccount.id,loginMethod:'pin'};
   return googleAccount??memberFor(request,db);
 }
 
@@ -74,6 +78,7 @@ export async function saveStudents(db: D1Database, account: AccountIdentity, inp
       if (!object(item.scores) || Object.entries(item.scores).some(([key,value]) => !identifier(key) || !score(value))) invalid();
       if (item.keterangan !== undefined && !text(item.keterangan,250)) invalid();
       if (item.no !== undefined && (!Number.isSafeInteger(item.no) || item.no < 0 || item.no > 10000)) invalid();
+      if(!access.canRead(item.classId)||(previous&&!access.canRead(previous.classId)))forbidden();
       records.set(id,{ ...previous, id, no: item.no ?? previous?.no ?? 0, classId: item.classId, name: item.name.trim(), nisn: item.nisn, schoolType: classes.get(item.classId)?.schoolType || 'mukim', scores: item.scores, keterangan: item.keterangan ?? previous?.keterangan ?? '' });
       continue;
     }
@@ -117,7 +122,7 @@ export async function saveStudents(db: D1Database, account: AccountIdentity, inp
       : db.prepare('INSERT INTO raport_students (id,class_id,record,version) VALUES (?,?,?,1) ON CONFLICT(id) DO UPDATE SET class_id=excluded.class_id,record=excluded.record,version=raport_students.version+1').bind(id,record.classId,JSON.stringify(record)));
   }
   commands.push(db.prepare('DELETE FROM raport_write_guards WHERE id LIKE ?').bind(operation + ':%'));
-  try { await db.batch(commands); }
+  try { await db.batch(protectAdministratorScope(db,account,commands)); }
   catch (error) {
     if (String(error).includes('raport_write_conflict')) throw new RequestError(409,'Data baru saja diperbarui pengguna lain. Muat ulang data sebelum menyimpan kembali.');
     throw error;
@@ -150,7 +155,7 @@ export async function handleApi(request: Request, env: Environment, googleContex
     if (request.method === 'POST' && ['pin-preview','pin-link-session'].includes(action || '')) {
       const target=await pinAccountForSlug(env.DB,body.slug);
       if(!target)throw new RequestError(404,'Link akun tidak aktif. Minta link baru kepada administrator.');
-      if(action==='pin-preview')return json({name:target.name,role:target.role});
+      if(action==='pin-preview')return json({name:target.name,role:target.role,...(target.staffScope?{staffScope:target.staffScope}:{})});
       const session=await readPinSession(request,env.DB);
       if(!session)throw new RequestError(401,'Masukkan PIN dari administrator.');
       if(session.id!==target.id)throw new RequestError(403,'Masukkan PIN untuk nama yang tercantum pada link ini.');
@@ -174,12 +179,26 @@ export async function handleApi(request: Request, env: Environment, googleContex
     const account = await accountFor(request,env.DB,googleContext?.account);
     if (request.method === 'GET' && action === 'session') return json({ user: account ? {...permissions(account).user,loginMethod:account.loginMethod,...(account.isSuperAdmin?{isSuperAdmin:true,email:account.email}:{})} : null, authenticated: true });
     if (!account) throw new RequestError(403,'Akun ChatGPT Anda belum diberi peran. Hubungi administrator sekolah.');
+    if(action==='master-data') {
+      try {
+        if(request.method==='GET') {
+          const data=await readMasterData(env.DB);
+          return json(scopeMasterData(data,account));
+        }
+        if(account.role!=='admin')forbidden();
+        const saved=await writeMasterData(env.DB,body,account);
+        return json({...saved,data:scopeMasterData(saved.data,account)});
+      } catch(error) {
+        if(error instanceof MasterDataError)return json({error:error.message},error.status);
+        throw error;
+      }
+    }
     if(action==='pin-bulk-candidates'||action==='pin-bulk-create') {
       if(account.role!=='admin')forbidden();
-      if(action==='pin-bulk-candidates'&&request.method==='GET')return json(await getPinBulkCandidates(env.DB));
+      if(action==='pin-bulk-candidates'&&request.method==='GET')return json(await getPinBulkCandidates(env.DB,account));
       if(action==='pin-bulk-create'&&request.method==='POST'){
         if(!canManageAdministratorAccounts(account)&&(body.mode==='admin'||(Array.isArray(body.entries)&&body.entries.some((entry:any)=>entry?.role==='admin'))))forbidden();
-        return json(await createPinBulk(env.DB,account.user_id,body,env.RAPORT_PIN_BULK_KEY));
+        return json(await createPinBulk(env.DB,account.user_id,body,env.RAPORT_PIN_BULK_KEY,undefined,account));
       }
       return json({error:'Metode tidak tersedia.'},405);
     }
@@ -188,14 +207,20 @@ export async function handleApi(request: Request, env: Environment, googleContex
       const canManageAdministrators=canManageAdministratorAccounts(account);
       if(request.method==='GET'){
         const data=await listPinAccounts(env.DB,account.pinId);
-        return json({...data,accounts:data.accounts.filter(item=>canManageAdministrators||item.role!=='admin'||item.isSelf),canManageAdministrators});
+        const administratorScopes=canManageAdministrators?(await env.DB.prepare(`SELECT s.scope,coalesce(p.name,m.name,i.name,'Akun belum tersedia') AS name FROM raport_administrator_scopes s LEFT JOIN raport_pin_accounts p ON s.account_key='pin:'||p.id LEFT JOIN raport_members m ON s.account_key='email:'||m.email LEFT JOIN raport_invitations i ON s.account_key='email:'||i.email`).all()).results:[];
+        return json({...data,administratorScopes,accounts:data.accounts.filter(item=>canManageAdministrators||item.isSelf||canManageStaffInScope(account,item)),canManageAdministrators});
       }
-      return json(await saveAutomaticPinAccount(env.DB,body,account.pinId,env.RAPORT_PIN_BULK_KEY,canManageAdministrators));
+      if(!canManageAdministrators){
+        if(body.role==='admin')forbidden();
+        if(body.id){const previous=await env.DB.prepare('SELECT name,role,staff_scope AS staffScope FROM raport_pin_accounts WHERE id=?').bind(body.id).first<AccountIdentity>();if(!previous||!canManageStaffInScope(account,previous))forbidden();}
+        if(body.revoke!==true&&!canManageStaffInScope(account,{name:body.name,role:body.role,staffScope:account.adminScope}))forbidden();
+      }
+      return json(await saveAutomaticPinAccount(env.DB,body,account.pinId,env.RAPORT_PIN_BULK_KEY,canManageAdministrators,account));
     }
     if (request.method === 'GET' && action === 'students') {
       const access = permissions(account);
       const allowed = access.user.assignedClassIds || [];
-      const rows = account.role === 'admin'
+      const rows = canManageAdministratorAccounts(account)
         ? await env.DB.prepare('SELECT record FROM raport_students ORDER BY class_id,id').all<{record:string}>()
         : allowed.length ? await env.DB.prepare(`SELECT record FROM raport_students WHERE class_id IN (${allowed.map(()=>'?').join(',')}) ORDER BY class_id,id`).bind(...allowed).all<{record:string}>() : {results:[]};
       const students = rows.results.map(({record:raw}) => {
@@ -234,18 +259,21 @@ export async function handleApi(request: Request, env: Environment, googleContex
       let records: StudentRecord[];
       try { records = await readLegacyZip(bytes); } catch { throw new RequestError(400,'ZIP tidak cocok. Pilih raport-pondok.zip asli yang berisi data santri.'); }
       if (records.some(({classId})=>!classes.has(classId))) invalid();
-      const results = await env.DB.batch(records.map(record => env.DB.prepare('INSERT OR IGNORE INTO raport_students (id,class_id,record) VALUES (?,?,?)').bind(record.id,record.classId,JSON.stringify(record))));
+      const access=permissions(account);
+      if(account.role==='admin'&&!account.isSuperAdmin&&!validAdministratorScope(account.adminScope))forbidden();
+      records=records.filter(record=>access.canRead(record.classId));
+      const results = await env.DB.batch(protectAdministratorScope(env.DB,account,records.map(record => env.DB.prepare('INSERT OR IGNORE INTO raport_students (id,class_id,record) VALUES (?,?,?)').bind(record.id,record.classId,JSON.stringify(record)))));
       const imported = results.reduce((sum,result)=>sum+(result.meta.changes || 0),0);
       return json({imported,skipped:records.length-imported});
     }
     if (action === 'members') {
       if (!canManageAdministratorAccounts(account)) forbidden();
       if (request.method === 'GET') {
-        const members = await env.DB.prepare(`SELECT account.email,account.name,account.role,
+        const members = await env.DB.prepare(`SELECT account.email,account.name,account.role,scope.scope AS adminScope,
           CASE WHEN link.email IS NULL THEN 0 ELSE 1 END AS hasLoginLink FROM (
           SELECT email,name,role FROM raport_members UNION SELECT email,name,role FROM raport_invitations
           WHERE email NOT IN (SELECT email FROM raport_members)) AS account
-          LEFT JOIN raport_login_links AS link ON link.email=account.email ORDER BY account.name`).all<{email:string;name:string;role:UserRole;hasLoginLink:number}>();
+          LEFT JOIN raport_login_links AS link ON link.email=account.email LEFT JOIN raport_administrator_scopes AS scope ON scope.account_key='email:'||account.email ORDER BY account.name`).all<{email:string;name:string;role:UserRole;hasLoginLink:number}>();
         return json({members:members.results.map(member=>({...member,hasLoginLink:Boolean(member.hasLoginLink)})),ownerEmail:[...OWNER_EMAILS][0],ownerEmails:[...OWNER_EMAILS]});
       }
       const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
@@ -253,6 +281,7 @@ export async function handleApi(request: Request, env: Environment, googleContex
       if (OWNER_EMAILS.has(email)) forbidden();
       if (body.revoke === true) {
         await env.DB.batch([
+          ...administratorScopeCommands(env.DB,'email:'+email),
           env.DB.prepare('DELETE FROM raport_invitations WHERE email=?').bind(email),
           env.DB.prepare('DELETE FROM raport_members WHERE email=?').bind(email),
           env.DB.prepare('DELETE FROM raport_login_links WHERE email=?').bind(email),
@@ -261,15 +290,16 @@ export async function handleApi(request: Request, env: Environment, googleContex
       }
       if (!text(body.name,200) || !body.name.trim() || !roles.has(body.role)) invalid();
       const next = {name:body.name.trim(),role:body.role as UserRole};
-      if(next.role==='admin')validatePinIdentity(next.name,'guru');
+      if(next.role==='admin'){validatePinIdentity(next.name,'guru');if(!validAdministratorScope(body.adminScope))throw new RequestError(400,'Pilih cakupan Administrator inti melalui Akun nama & PIN.');}
       const assignedUser = permissions(next).user;
       if (next.role === 'wali_kelas' && !assignedUser.homeroomClassIds?.length) throw new RequestError(400,'Nama belum terdaftar sebagai wali kelas. Pilih nama wali kelas sesuai master.');
       if (next.role !== 'admin' && !assignedUser.assignedClassIds?.length) throw new RequestError(400,'Nama belum ditemukan pada penugasan resmi. Gunakan nama guru atau wali kelas sesuai master.');
-      await writeWithAdminLimit(env.DB,'email',email,next.role,[
+      try{await writeWithAdminLimit(env.DB,'email',email,next.role,[
+        ...administratorScopeCommands(env.DB,'email:'+email,next.role==='admin'?body.adminScope:undefined),
         env.DB.prepare('INSERT INTO raport_invitations (email,name,role) VALUES (?,?,?) ON CONFLICT(email) DO UPDATE SET name=excluded.name,role=excluded.role').bind(email,next.name,next.role),
         env.DB.prepare('UPDATE raport_members SET name=?,role=? WHERE email=?').bind(next.name,next.role,email),
         ...(next.role === 'admin' ? [env.DB.prepare('DELETE FROM raport_login_links WHERE email=?').bind(email)] : []),
-      ]);
+      ]);}catch(error){if(String(error).includes('raport_administrator_scopes'))throw new RequestError(409,'Cakupan ini sudah memiliki Administrator inti.');throw error;}
       return json({ok:true});
     }
     return json({error:'Operasi tidak tersedia.'},404);

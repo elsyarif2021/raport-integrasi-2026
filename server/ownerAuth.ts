@@ -24,7 +24,7 @@ function equal(left: string, right: string) {
   return diff===0;
 }
 export const ownerUser = (record: OwnerRecord) => ({
-  ...permissions({name:record.name,role:'admin'}).user,
+  ...permissions({name:record.name,role:'admin',isSuperAdmin:true}).user,
   username:record.username,email:record.email,loginMethod:'password' as const,isSuperAdmin:true,
   requirePasswordChange:record.requirePasswordChange,
 });

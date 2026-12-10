@@ -1,4 +1,4 @@
-import type { AuthUser, StudentRecord, PinBulkCandidate, PinBulkResult, UserRole } from '../types';
+import type { AdministratorScope, AuthUser, StudentRecord, PinBulkCandidate, PinBulkResult, UserRole } from '../types';
 
 export type StudentChange =
   | { kind: 'score'; id: string; subjectId: string; value: number }
@@ -36,11 +36,11 @@ export const logout = async (method?: AuthUser['loginMethod']) => {
     : new URL('/signout-with-chatgpt?return_to=' + encodeURIComponent(returnTo), window.location.origin).href;
 };
 
-export interface SchoolMember { email: string; name: string; role: 'admin' | 'guru' | 'wali_kelas'; hasLoginLink?: boolean }
-export interface LoginLinkPreview { name: string; role: 'guru' | 'wali_kelas' | 'admin' }
-export interface PinAccount { id:string; name:string; role:SchoolMember['role']; slug:string; path:string; isSelf?:boolean }
-export const getPinAccounts=()=>request<{accounts:PinAccount[];adminCount:number;maxAdmins:number;canManageAdministrators:boolean}>('pin-accounts');
-export const savePinAccount=(account:{id?:string;name:string;role:SchoolMember['role'];resetPin?:boolean})=>request<{account:PinAccount;pin?:string}>('pin-accounts',account);
+export interface SchoolMember { adminScope?:AdministratorScope; email: string; name: string; role: 'admin' | 'guru' | 'wali_kelas'; hasLoginLink?: boolean }
+export interface LoginLinkPreview { staffScope?:AdministratorScope;name: string; role: 'guru' | 'wali_kelas' | 'admin' }
+export interface PinAccount { staffScope?:AdministratorScope;adminScope?:AdministratorScope; id:string; name:string; role:SchoolMember['role']; slug:string; path:string; isSelf?:boolean }
+export const getPinAccounts=()=>request<{accounts:PinAccount[];adminCount:number;maxAdmins:number;canManageAdministrators:boolean;administratorScopes:Array<{scope:AdministratorScope;name:string}>}>('pin-accounts');
+export const savePinAccount=(account:{id?:string;name:string;role:SchoolMember['role'];resetPin?:boolean;adminScope?:AdministratorScope})=>request<{account:PinAccount;pin?:string}>('pin-accounts',account);
 export const changeOwnPin=(oldPin:string,newPin:string,confirmPin:string)=>request<{ok:true}>('pin-change',{oldPin,newPin,confirmPin});
 export const revokePinAccount=(id:string)=>request('pin-accounts',{id,revoke:true});
 export const getPinBulkCandidates=()=>request<{candidates:PinBulkCandidate[];chunkSize:number}>('pin-bulk-candidates');

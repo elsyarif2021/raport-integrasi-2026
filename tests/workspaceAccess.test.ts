@@ -47,6 +47,20 @@ test('homeroom matching uses explicit class IDs and supports multiple homeroom a
   assert.deepEqual(getWorkspaceClasses(null,'rekap',allClasses),[]);
   const unassigned:AuthUser={role:'guru',name:'Belum ditugaskan',assignedClassIds:[]};
   assert.equal(selectWorkspaceClasses(unassigned,'guru',allClasses,{schoolType:'mukim',jenjang:'SMP',classId:'1a'}).selectedClassId,'');
-  const admin:AuthUser={role:'admin',name:'Admin'};
+  const admin:AuthUser={role:'admin',name:'Admin',isSuperAdmin:true};
   assert.equal(getWorkspaceClasses(admin,'rekap',allClasses).length,allClasses.length);
+});
+
+test('the three Administrator workspaces reject stored selections from other programs',()=>{
+  for(const adminScope of ['mukim','fullday_smp','fullday_sma'] as const){
+    const admin=permissions({name:'Administrator',role:'admin',adminScope}).user;
+    const workspace=getWorkspaceClasses(admin,'rekap',allClasses);
+    assert.ok(workspace.length);assert.ok(workspace.every(item=>admin.assignedClassIds!.includes(item.id)));
+    const selection=selectWorkspaceClasses(admin,'master',allClasses,{schoolType:adminScope==='mukim'?'fullday':'mukim',jenjang:'TMMIA',classId:'1a'});
+    assert.equal(selection.schoolType,adminScope==='mukim'?'mukim':'fullday');
+    assert.deepEqual(selection.availableUnits,adminScope==='mukim'?['SMP','SMA','TMMIA']:[adminScope==='fullday_smp'?'SMP':'SMA']);
+    assert.ok(admin.assignedClassIds!.includes(selection.selectedClassId));
+    for(const item of allClasses)assert.equal(canManageClass(admin,item.id),admin.assignedClassIds!.includes(item.id));
+  }
+  assert.deepEqual(getWorkspaceClasses({role:'admin',name:'Legacy'},'master',allClasses),[]);
 });

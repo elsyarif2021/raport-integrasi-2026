@@ -416,9 +416,8 @@ export function getClassesForUserAndJenjang(
       ? typeFiltered
       : typeFiltered.filter((c) => getJenjangForClass(c) === activeJenjang);
 
-  if (!user || user.role === 'admin') {
-    return jenjangClasses;
-  }
+  if (!user) return [];
+  if (user.role === 'admin') return jenjangClasses.filter(item=>user.isSuperAdmin===true||(user.assignedClassIds??[]).includes(item.id));
 
   const allowedClassIds = new Set<string>();
 

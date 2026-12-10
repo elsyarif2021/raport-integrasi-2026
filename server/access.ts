@@ -3,12 +3,16 @@ import { getSubjectsForClass } from '../src/data/curriculumSubjects.js';
 import { findTeachersForSubjectAndClass, normalizeTeacherName } from '../src/data/teacherSubjectsDatabase.js';
 import { DAFTAR_WALI_KELAS } from '../src/data/waliKelasDatabase.js';
 import { getJenjangForClass } from '../src/utils/authHelpers.js';
-import type { AuthUser, JenjangUnit, UserRole } from '../src/types.js';
+import { administratorUnits, classInAdministratorScope } from '../src/utils/administratorScope.js';
+import type { AdministratorScope, AuthUser, JenjangUnit, UserRole } from '../src/types.js';
 
 export interface AccountIdentity {
   name: string;
   role: UserRole;
   isSuperAdmin?: boolean;
+  adminScope?: AdministratorScope;
+  staffScope?: AdministratorScope;
+  scopeAccountKey?: string;
 }
 
 const units: JenjangUnit[] = ['SMP', 'SMA', 'TMMIA'];
@@ -30,17 +34,21 @@ function getAssignments() {
   return assignments;
 }
 
-export function permissions({ name, role, isSuperAdmin }: AccountIdentity) {
+export function permissions({ name, role, isSuperAdmin, adminScope, staffScope }: AccountIdentity) {
+  const superAdmin = role === 'admin' && isSuperAdmin === true;
+  const administratorClasses = classList.filter(item => superAdmin || classInAdministratorScope(adminScope, item)).map(item => item.id);
+  const adminCanRead = (id:string) => role === 'admin' && administratorClasses.includes(id);
   const normalized = normalizeTeacherName(name);
   const homerooms = role === 'wali_kelas' ? DAFTAR_WALI_KELAS.filter((entry) =>
     normalized && normalizeTeacherName(entry.waliName) === normalized &&
-    Boolean(entry.classId && classes.has(entry.classId))
+    Boolean(entry.classId && classes.has(entry.classId) && (!staffScope || classInAdministratorScope(staffScope,classes.get(entry.classId))))
   ) : [];
   const homeroomClassIds = [...new Set(homerooms.map(entry => entry.classId!))];
   const assignedClassIdsByUnit: Record<JenjangUnit, string[]> = { SMP: [], SMA: [], TMMIA: [] };
   const subjectIdsByClass = new Map<string, Set<string>>();
   if (role !== 'admin' && normalized) {
     for (const [classId, subjects] of getAssignments()) {
+      if(staffScope&&!classInAdministratorScope(staffScope,classes.get(classId)))continue;
       const subjectIds = new Set([...subjects].filter(([, names]) => names.has(normalized)).map(([id]) => id));
       if (subjectIds.size || homeroomClassIds.includes(classId)) {
         subjectIdsByClass.set(classId, subjectIds);
@@ -53,18 +61,18 @@ export function permissions({ name, role, isSuperAdmin }: AccountIdentity) {
     classId, homeroomClassIds.includes(classId) ? [...(getAssignments().get(classId)?.keys() || [])] : [...subjects],
   ]));
   const user: AuthUser = {
-    name, role, isSuperAdmin:role==='admin'&&isSuperAdmin===true, assignedClassIdsByUnit, editableSubjectsByClass,
-    availableUnits: role === 'admin' ? units : units.filter((unit) => assignedClassIdsByUnit[unit].length),
-    assignedClassIds: [...subjectIdsByClass.keys()],
+    name, role, isSuperAdmin:superAdmin, ...(role!=='admin'&&staffScope?{staffScope}:{}), ...(role==='admin'&&adminScope?{adminScope}:{}), assignedClassIdsByUnit, editableSubjectsByClass,
+    availableUnits: role === 'admin' ? (superAdmin ? units : administratorUnits(adminScope)) : units.filter((unit) => assignedClassIdsByUnit[unit].length),
+    assignedClassIds: role === 'admin' ? administratorClasses : [...subjectIdsByClass.keys()],
     homeroomClassIds,
     homeroomClassId: homerooms[0]?.classId,
     homeroomClassName: homerooms[0]?.className,
   };
   return {
     user,
-    canRead: (classId: string) => role === 'admin' || subjectIdsByClass.has(classId),
-    canReadFull: (classId: string) => role === 'admin' || homeroomClassIds.includes(classId),
+    canRead: (classId: string) => adminCanRead(classId) || subjectIdsByClass.has(classId),
+    canReadFull: (classId: string) => adminCanRead(classId) || homeroomClassIds.includes(classId),
     canScore: (classId: string, subjectId: string) =>
-      role === 'admin' || Boolean(editableSubjectsByClass[classId]?.includes(subjectId)),
+      adminCanRead(classId) || Boolean(editableSubjectsByClass[classId]?.includes(subjectId)),
   };
 }

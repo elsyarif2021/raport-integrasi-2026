@@ -20,7 +20,7 @@ export function masterSubjectsForClasses(data:MasterData,classes:ClassItem[]) {
     return [item.id,data.subjects.filter(s=>s.classIds.includes(item.id)).map((s):Subject=>{
       const settings=s.classSettings?.[item.id];
       return {id:s.id,nameId:settings?.nameId??s.nameId,nameAr:settings?.nameAr??s.nameAr,
-        category:settings?.category??s.category,kkm:s.kkm,order:settings?.order??order.get(s.id)??s.order};
+        category:settings?.category??s.category,kkm:settings?.kkm??s.kkm,order:settings?.order??order.get(s.id)??s.order};
     }).sort((a,b)=>a.order-b.order||a.nameId.localeCompare(b.nameId,'id')).map((s,i)=>({...s,order:i+1}))];
   }));
 }

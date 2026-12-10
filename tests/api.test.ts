@@ -11,6 +11,7 @@ import { readLegacyZip } from '../server/legacyImport';
 import { insertMissingStudents, handleStudentImport } from '../server/studentImport';
 import type { StudentRecord } from '../src/types';
 import { savePinAccount, PinAuthError } from '../server/pinAuth';
+import { classInAdministratorScope } from '../src/utils/administratorScope';
 import { createPinBulk } from '../server/pinBulk';
 
 class SqliteD1 {
@@ -64,6 +65,7 @@ async function call(db:SqliteD1,action:string,identity:Identity|null=owner,body?
 }
 // Seed pre-existing/manual-PIN fixtures to verify compatibility with older deployments.
 async function legacyPin(db:SqliteD1,input:Record<string,unknown>) {
+  if(input.role==='admin'&&!input.adminScope)input={...input,adminScope:'mukim'};
   try{return {status:200,data:await savePinAccount(db.environment().DB,input,undefined,db.bulkKey,true) as any};}
   catch(error){if(error instanceof PinAuthError)return {status:error.status,data:{error:error.message}};throw error;}
 }
@@ -94,7 +96,7 @@ test('bulk account creation produces unique PINs, preserves receipts on retry, a
   assert.deepEqual((await call(db,'pin-bulk-create',owner,body)).data,first.data);
   assert.equal(db.sql.prepare('SELECT count(*) AS total FROM raport_pin_accounts').get()!.total,3);
   assert.equal((await call(db,'pin-bulk-create',owner,{...body,entries:entries.slice(0,1)})).status,409);
-  await call(db,'members',owner,{email:'second-bulk-admin@example.test',name:teacherName,role:'admin'});
+  await call(db,'members',owner,{email:'second-bulk-admin@example.test',name:teacherName,role:'admin',adminScope:'mukim'});
   assert.equal((await call(db,'pin-bulk-create',{id:'second-bulk-admin',email:'second-bulk-admin@example.test'},body)).status,403);
   for(const created of first.data.created) {
     const login=await call(db,'pin-login',null,{name:created.name,pin:created.pin});
@@ -127,19 +129,16 @@ test('bulk creation skips existing accounts and rejects PIN collisions with lega
   db.sql.close();
 });
 
-test('bulk admin creation respects remaining slots and rolls back an over-cap chunk',async()=>{
+test('bulk administrator creation requires distinct scopes and rolls back duplicate slots',async()=>{
   const db=new SqliteD1();db.bulkKey='c3'.repeat(32);
-  const names=(await call(db,'pin-bulk-candidates')).data.candidates.map((row:any)=>row.name);
-  for(const [start,count] of [[0,5],[5,3]]) {
-    const entries=Array.from({length:count},(_,index)=>({name:names[start+index],role:'admin'}));
-    assert.equal((await call(db,'pin-bulk-create',owner,{operationId:crypto.randomUUID(),mode:'admin',entries})).status,200);
-  }
-  assert.equal((await call(db,'pin-accounts')).data.adminCount,9);
-  const excess=await call(db,'pin-bulk-create',owner,{operationId:crypto.randomUUID(),mode:'admin',entries:[{name:names[8],role:'admin'},{name:names[9],role:'admin'}]});
-  assert.equal(excess.status,409);assert.equal((await call(db,'pin-accounts')).data.adminCount,9);
-  assert.equal(db.sql.prepare("SELECT count(*) AS total FROM raport_pin_accounts WHERE name IN (?,?)").get(names[8],names[9])!.total,0);
-  assert.equal((await call(db,'pin-bulk-create',owner,{operationId:crypto.randomUUID(),mode:'admin',entries:[{name:names[8],role:'admin'}]})).status,200);
-  assert.equal((await call(db,'pin-accounts')).data.adminCount,10);
+  const names=(await call(db,'pin-bulk-candidates')).data.candidates.slice(0,4).map((row:any)=>row.name);
+  const entries=names.slice(0,3).map((name:string,index:number)=>({name,role:'admin',adminScope:['mukim','fullday_smp','fullday_sma'][index]}));
+  assert.equal((await call(db,'pin-bulk-create',owner,{operationId:crypto.randomUUID(),mode:'admin',entries:[entries[0],{...entries[1],adminScope:'mukim'}]})).status,409);
+  assert.equal((await call(db,'pin-accounts')).data.adminCount,0);
+  assert.equal(db.sql.prepare('SELECT count(*) AS total FROM raport_pin_accounts').get()!.total,0);
+  assert.equal((await call(db,'pin-bulk-create',owner,{operationId:crypto.randomUUID(),mode:'admin',entries})).status,200);
+  assert.equal((await call(db,'pin-accounts')).data.adminCount,3);
+  assert.equal((await call(db,'pin-bulk-create',owner,{operationId:crypto.randomUUID(),mode:'admin',entries:[{name:names[3],role:'admin',adminScope:'mukim'}]})).status,409);
   db.sql.close();
 });
 
@@ -169,7 +168,7 @@ test('admin creates name and PIN accounts; sessions and class permissions are en
   assert.deepEqual(preview.data,{name:teacherName,role:'guru'});
   assert.equal((await call(db,'pin-link-session',null,{slug:account.slug})).status,401);
   assert.equal((await call(db,'pin-login',null,{slug:account.slug,pin:'111111'})).status,401);
-  const login=await call(db,'pin-login',null,{name:teacherName.toLowerCase(),pin:'492817',role:'admin'});
+  const login=await call(db,'pin-login',null,{name:teacherName.toLowerCase(),pin:'492817',role:'admin',adminScope:'mukim'});
   assert.equal(login.status,200);assert.equal(login.data.user.role,'guru');assert.equal(login.data.user.loginMethod,'pin');
   assert.match(login.cookieHeader!,/HttpOnly/);assert.match(login.cookieHeader!,/Secure/);assert.match(login.cookieHeader!,/SameSite=Lax/);
   assert.equal(JSON.stringify(login.data).includes('492817'),false);
@@ -178,8 +177,8 @@ test('admin creates name and PIN accounts; sessions and class permissions are en
   const rows=await call(db,'students',null,undefined,undefined,login.cookie);
   assert.equal(rows.status,200);assert.equal(rows.data.students.length,1);assert.deepEqual(rows.data.students[0].scores,{[teacherSubject]:82});
   assert.equal((await call(db,'save',null,{changes:[{kind:'score',id:'pin-other',subjectId:teacherSubject,value:1}]},undefined,login.cookie)).status,403);
-  assert.equal((await call(db,'pin-accounts',null,{name:'Self promoted',role:'admin',pin:'492817'},undefined,login.cookie)).status,403);
-  assert.equal((await call(db,'pin-accounts',null,{name:'Anonymous',role:'admin',pin:'492817'})).status,401);
+  assert.equal((await call(db,'pin-accounts',null,{name:'Self promoted',role:'admin',adminScope:'mukim',pin:'492817'},undefined,login.cookie)).status,403);
+  assert.equal((await call(db,'pin-accounts',null,{name:'Anonymous',role:'admin',adminScope:'mukim',pin:'492817'})).status,401);
   assert.equal((await call(db,'pin-link-session',null,{slug:account.slug},undefined,login.cookie)).status,200);
   const logout=await call(db,'logout',null,{},undefined,login.cookie);
   assert.equal(logout.data.loginMethod,'pin');assert.match(logout.cookieHeader!,/Max-Age=0/);
@@ -238,39 +237,34 @@ test('PIN accounts validate names and PIN format and cannot use another account 
   db.sql.close();
 });
 
-test('there are at most ten admins including owner across PIN and ChatGPT accounts',async()=>{
+test('three core administrator slots are shared across PIN and ChatGPT, excluding Super Admin',async()=>{
   const db=new SqliteD1();const accounts:any[]=[];
-  for(let index=0;index<9;index++) {
-    const created=await legacyPin(db,{name:'Admin Uji '+index,role:'admin',pin:'548291'});
+  for(const [index,adminScope] of ['mukim','fullday_smp','fullday_sma'].entries()){
+    const created=await legacyPin(db,{name:'Admin Uji '+index,role:'admin',adminScope,pin:'548291'});
     assert.equal(created.status,200);accounts.push(created.data.account);
   }
-  assert.equal((await call(db,'pin-accounts')).data.adminCount,10);
-  assert.equal((await legacyPin(db,{name:'Admin kelebihan',role:'admin',pin:'548291'})).status,409);
-  assert.equal((await call(db,'members',owner,{email:'over-limit@example.test',name:teacherName,role:'admin'})).status,409);
+  const data=(await call(db,'pin-accounts')).data;assert.equal(data.adminCount,3);assert.equal(data.maxAdmins,3);
+  assert.equal((await call(db,'session')).data.user.isSuperAdmin,true);
+  assert.equal((await legacyPin(db,{name:'Admin kelebihan',role:'admin',adminScope:'mukim',pin:'548291'})).status,409);
+  assert.equal((await call(db,'members',owner,{email:'over-limit@example.test',name:teacherName,role:'admin',adminScope:'mukim'})).status,409);
   const login=await call(db,'pin-login',null,{name:accounts[0].name,pin:'548291'});
-  assert.equal(login.status,200);assert.equal(login.data.user.role,'admin');
-  const list=await call(db,'pin-accounts',null,undefined,undefined,login.cookie);
-  assert.equal(list.data.accounts.find((item:any)=>item.id===accounts[0].id).isSelf,true);
-  assert.equal(JSON.stringify(list.data).includes('pin_hash'),false);
+  assert.equal(login.status,200);assert.equal(login.data.user.adminScope,'mukim');assert.equal(login.data.user.isSuperAdmin,false);
   assert.equal((await call(db,'pin-accounts',null,{id:accounts[0].id,revoke:true},undefined,login.cookie)).status,403);
-  assert.equal((await call(db,'pin-accounts',null,{id:accounts[0].id,name:teacherName,role:'guru'},undefined,login.cookie)).status,403);
-  assert.equal((await call(db,'pin-accounts',owner,{id:accounts[1].id,name:(await call(db,'pin-bulk-candidates')).data.candidates[20].name,role:'admin'})).status,200);
   assert.equal((await call(db,'pin-accounts',owner,{id:accounts[2].id,revoke:true})).status,200);
-  assert.equal((await call(db,'members',owner,{email:'replacement@example.test',name:teacherName,role:'admin'})).status,200);
-  assert.equal((await call(db,'pin-accounts')).data.adminCount,10);
+  assert.equal((await call(db,'members',owner,{email:'replacement@example.test',name:teacherName,role:'admin',adminScope:'fullday_sma'})).status,200);
+  assert.equal((await call(db,'pin-accounts')).data.adminCount,3);
   assert.equal(db.sql.prepare('SELECT count(*) AS total FROM raport_admin_guards').get()!.total,0);
   db.sql.close();
 });
 
-test('competing requests for the final admin place cannot exceed the cap',async()=>{
+test('competing PIN and email requests cannot claim the same administrator scope',async()=>{
   const db=new SqliteD1();
-  for(let index=0;index<8;index++)assert.equal((await legacyPin(db,{name:'Admin Bersama '+index,role:'admin',pin:'548291'})).status,200);
   const results=await Promise.all([
-    legacyPin(db,{name:'Admin Terakhir PIN',role:'admin',pin:'548291'}),
-    call(db,'members',owner,{email:'final-slot@example.test',name:teacherName,role:'admin'}),
+    legacyPin(db,{name:'Admin Terakhir PIN',role:'admin',adminScope:'fullday_sma',pin:'548291'}),
+    call(db,'members',owner,{email:'final-slot@example.test',name:teacherName,role:'admin',adminScope:'fullday_sma'}),
   ]);
   assert.deepEqual(results.map(item=>item.status).sort(),[200,409]);
-  assert.equal((await call(db,'pin-accounts')).data.adminCount,10);
+  assert.equal((await call(db,'pin-accounts')).data.adminCount,1);
   db.sql.close();
 });
 
@@ -311,7 +305,7 @@ test('teacher sees assigned classes and subjects only and cannot self-promote',a
     {kind:'delete',id:'allowed'},
     {kind:'upsert',student:student('unauthorized',teacherClass)},
   ]) assert.equal((await call(db,'save',teacher,{changes:[change]})).status,403);
-  assert.equal((await call(db,'members',teacher,{email:teacher.email,name:teacherName,role:'admin'})).status,403);
+  assert.equal((await call(db,'members',teacher,{email:teacher.email,name:teacherName,role:'admin',adminScope:'mukim'})).status,403);
   assert.equal((await call(db,'members',owner,{email:teacher.email,revoke:true})).status,200);
   assert.equal((await call(db,'students',teacher)).status,403);
   db.sql.close();
@@ -391,7 +385,7 @@ test('personal teacher links show a name but require the assigned ChatGPT accoun
   assert.equal((await call(db,'login-link-session',null,{token})).status,401);
   assert.equal((await call(db,'login-link-session',owner,{token})).status,403);
   assert.equal((await call(db,'login-link-session',{id:'wrong-link-user',email:'wrong@example.test'},{token})).status,403);
-  const opened=await call(db,'login-link-session',identity,{token,name:'Admin',role:'admin'});
+  const opened=await call(db,'login-link-session',identity,{token,name:'Admin',role:'admin',adminScope:'mukim'});
   assert.equal(opened.status,200);
   assert.equal(opened.data.user.name,teacherName);
   assert.equal(opened.data.user.role,'guru');
@@ -439,7 +433,7 @@ test('a link follows the current approved name and role and cannot become an adm
   assert.deepEqual(preview.data,{name:homeroom.waliName,role:'wali_kelas'});
   const user=(await call(db,'login-link-session',{id:'role-link-user',email},{token})).data.user;
   assert.equal(user.role,'wali_kelas');assert.ok(user.homeroomClassIds.includes(homeroom.classId));
-  await call(db,'members',owner,{email,name:teacherName,role:'admin'});
+  await call(db,'members',owner,{email,name:teacherName,role:'admin',adminScope:'mukim'});
   assert.equal((await call(db,'login-link-preview',null,{token})).status,404);
   assert.equal((await call(db,'login-links',owner,{email})).status,400);
   assert.equal((await call(db,'login-links',owner,{email:owner.email})).status,400);
@@ -516,21 +510,21 @@ test('actual approved archive imports all 818 pupils with blank grades', {skip:!
 test('administrative creation and reset use unique automatic PINs and admin names must be teachers',async()=>{
   const db=new SqliteD1();db.bulkKey='e5'.repeat(32);
   const names=(await call(db,'pin-bulk-candidates')).data.candidates;
-  assert.equal((await call(db,'pin-accounts',owner,{name:names[0].name,role:'admin',pin:'12345678'})).status,400);
-  assert.equal((await call(db,'pin-accounts',owner,{name:'Admin bebas tidak terdaftar',role:'admin'})).status,400);
-  const first=await call(db,'pin-accounts',owner,{name:names[0].name,role:'admin'});
+  assert.equal((await call(db,'pin-accounts',owner,{name:names[0].name,role:'admin',adminScope:'mukim',pin:'12345678'})).status,400);
+  assert.equal((await call(db,'pin-accounts',owner,{name:'Admin bebas tidak terdaftar',role:'admin',adminScope:'mukim'})).status,400);
+  const first=await call(db,'pin-accounts',owner,{name:names[0].name,role:'admin',adminScope:'mukim'});
   const second=await call(db,'pin-accounts',owner,{name:names[1].name,role:names[1].role});
   assert.equal(first.status,200);assert.equal(second.status,200);
   assert.match(first.data.pin,/^\d{8}$/);assert.match(second.data.pin,/^\d{8}$/);assert.notEqual(first.data.pin,second.data.pin);
   const login=await call(db,'pin-login',null,{name:first.data.account.name,pin:first.data.pin});
   assert.equal(login.status,200);
-  assert.equal((await call(db,'pin-accounts',null,{id:first.data.account.id,name:first.data.account.name,role:'admin',resetPin:true},undefined,login.cookie)).status,403);
-  const reset=await call(db,'pin-accounts',owner,{id:first.data.account.id,name:first.data.account.name,role:'admin',resetPin:true});
+  assert.equal((await call(db,'pin-accounts',null,{id:first.data.account.id,name:first.data.account.name,role:'admin',adminScope:'mukim',resetPin:true},undefined,login.cookie)).status,403);
+  const reset=await call(db,'pin-accounts',owner,{id:first.data.account.id,name:first.data.account.name,role:'admin',adminScope:'mukim',resetPin:true});
   assert.equal(reset.status,200);assert.match(reset.data.pin,/^\d{8}$/);assert.notEqual(reset.data.pin,first.data.pin);
   assert.equal((await call(db,'session',null,undefined,undefined,login.cookie)).status,401);
   assert.equal((await call(db,'pin-login',null,{name:first.data.account.name,pin:first.data.pin})).status,401);
   assert.equal((await call(db,'pin-login',null,{name:first.data.account.name,pin:reset.data.pin})).status,200);
-  assert.equal((await call(db,'members',owner,{email:'free-admin@example.test',name:'Di luar data guru',role:'admin'})).status,400);
+  assert.equal((await call(db,'members',owner,{email:'free-admin@example.test',name:'Di luar data guru',role:'admin',adminScope:'mukim'})).status,400);
   db.sql.close();
 });
 
@@ -540,7 +534,7 @@ test('selecting a teacher as admin promotes the existing account without replaci
   const login=await call(db,'pin-login',null,{name:teacherName,pin:'48372619'});
   const before=db.sql.prepare('SELECT pin_hash,pin_salt,slug FROM raport_pin_accounts WHERE id=?').get(old.data.account.id);
   db.bulkKey='f6'.repeat(32);
-  const body={operationId:crypto.randomUUID(),mode:'admin',entries:[{name:teacherName,role:'admin'}]};
+  const body={operationId:crypto.randomUUID(),mode:'admin',entries:[{name:teacherName,role:'admin',adminScope:'mukim'}]};
   const result=await call(db,'pin-bulk-create',owner,body);
   assert.equal(result.status,200);assert.equal(result.data.created.length,0);assert.equal(result.data.promoted.length,1);
   assert.deepEqual(db.sql.prepare('SELECT pin_hash,pin_salt,slug FROM raport_pin_accounts WHERE id=?').get(old.data.account.id),before);
@@ -548,10 +542,10 @@ test('selecting a teacher as admin promotes the existing account without replaci
   const relogin=await call(db,'pin-login',null,{name:teacherName,pin:'48372619'});
   assert.equal(relogin.status,200);assert.equal(relogin.data.user.role,'admin');
   assert.deepEqual((await call(db,'pin-bulk-create',owner,body)).data,result.data);
-  assert.equal((await call(db,'pin-accounts')).data.adminCount,2);
+  assert.equal((await call(db,'pin-accounts')).data.adminCount,1);
   const repeated=await call(db,'pin-bulk-create',owner,{...body,operationId:crypto.randomUUID()});
   assert.equal(repeated.status,200);assert.equal(repeated.data.skipped.length,1);
-  assert.equal((await call(db,'pin-bulk-create',owner,{...body,operationId:crypto.randomUUID(),entries:[{name:'Guru tidak ada',role:'admin'}]})).status,400);
+  assert.equal((await call(db,'pin-bulk-create',owner,{...body,operationId:crypto.randomUUID(),entries:[{name:'Guru tidak ada',role:'admin',adminScope:'mukim'}]})).status,400);
   const candidate=(await call(db,'pin-bulk-candidates')).data.candidates.find((row:any)=>row.name===teacherName);
   assert.equal(candidate.accountRole,'admin');
   db.sql.close();
@@ -604,25 +598,25 @@ test('self PIN changes reject another account PIN, limit guesses, and cannot rac
   db.sql.close();
 });
 
-test('promoting existing teachers is atomic and shares the ten-admin cap',async()=>{
+test('promoting existing teachers is atomic when requested core scopes are occupied',async()=>{
   const db=new SqliteD1();
-  for(let index=0;index<8;index++)await legacyPin(db,{name:'Legacy Admin '+index,role:'admin',pin:'87654321'});
+  await legacyPin(db,{name:'Legacy Admin',role:'admin',adminScope:'mukim',pin:'87654321'});
   const candidates=(await call(db,'pin-bulk-candidates')).data.candidates.slice(0,2);
   for(const row of candidates)await legacyPin(db,{name:row.name,role:row.role,pin:'21837465'});
   db.bulkKey='39'.repeat(32);
-  const entries=candidates.map((row:any)=>({name:row.name,role:'admin'}));
+  const entries=candidates.map((row:any,index:number)=>({name:row.name,role:'admin',adminScope:index===0?'fullday_smp':'mukim'}));
   assert.equal((await call(db,'pin-bulk-create',owner,{operationId:crypto.randomUUID(),mode:'admin',entries})).status,409);
-  assert.equal((await call(db,'pin-accounts')).data.adminCount,9);
+  assert.equal((await call(db,'pin-accounts')).data.adminCount,1);
   for(const row of candidates)assert.notEqual(db.sql.prepare('SELECT role FROM raport_pin_accounts WHERE name=?').get(row.name)!.role,'admin');
   assert.equal((await call(db,'pin-bulk-create',owner,{operationId:crypto.randomUUID(),mode:'admin',entries:entries.slice(0,1)})).status,200);
-  assert.equal((await call(db,'pin-bulk-create',owner,{operationId:crypto.randomUUID(),mode:'admin',entries:entries.slice(1)})).status,409);
-  assert.equal((await call(db,'pin-accounts')).data.adminCount,10);
+  assert.equal((await call(db,'pin-accounts')).data.adminCount,2);
   db.sql.close();
 });
 
-function regularAdministrator(db:SqliteD1){
+function regularAdministrator(db:SqliteD1,scope='mukim'){
   const identity={id:'regular-administrator',email:'operator@school.test'};
   db.sql.prepare("INSERT INTO raport_members(user_id,email,name,role) VALUES(?,?,?,'admin')").run(identity.id,identity.email,'Operator Rapor');
+  db.sql.prepare('INSERT INTO raport_administrator_scopes(scope,account_key) VALUES(?,?)').run(scope,'email:'+identity.email);
   return identity;
 }
 
@@ -643,25 +637,25 @@ test('Super Admin is a trusted identity while ordinary administrators retain aca
 test('only Super Admin can grant, reset, demote or revoke Administrator accounts',async()=>{
   const db=new SqliteD1();db.bulkKey='ab'.repeat(32);const operator=regularAdministrator(db);
   const candidates=(await call(db,'pin-bulk-candidates')).data.candidates;
-  const target=await call(db,'pin-accounts',owner,{name:candidates[0].name,role:'admin'});
+  const target=await call(db,'pin-accounts',owner,{name:candidates[0].name,role:'admin',adminScope:'fullday_smp'});
   assert.equal(target.status,200);const id=target.data.account.id;
   const before=db.sql.prepare('SELECT role,pin_hash,pin_salt FROM raport_pin_accounts WHERE id=?').get(id);
   for(const payload of [
-    {name:candidates[1].name,role:'admin',isSuperAdmin:true},
+    {name:candidates[1].name,role:'admin',adminScope:'fullday_smp',isSuperAdmin:true},
     {id,name:candidates[0].name,role:'guru'},
-    {id,name:candidates[0].name,role:'admin',resetPin:true},
+    {id,name:candidates[0].name,role:'admin',adminScope:'fullday_smp',resetPin:true},
     {id,revoke:true},
   ])assert.equal((await call(db,'pin-accounts',operator,payload)).status,403);
-  const bulk={operationId:crypto.randomUUID(),mode:'admin',entries:[{name:candidates[1].name,role:'admin'}],isSuperAdmin:true};
+  const bulk={operationId:crypto.randomUUID(),mode:'admin',entries:[{name:candidates[1].name,role:'admin',adminScope:'fullday_smp'}],isSuperAdmin:true};
   assert.equal((await call(db,'pin-bulk-create',operator,bulk)).status,403);
   assert.equal((await call(db,'pin-bulk-create',operator,{...bulk,mode:'staff'})).status,403);
   assert.equal((await call(db,'members',operator)).status,403);
-  assert.equal((await call(db,'members',operator,{name:candidates[1].name,email:'owner-copy@school.test',role:'admin'})).status,403);
+  assert.equal((await call(db,'members',operator,{name:candidates[1].name,email:'owner-copy@school.test',role:'admin',adminScope:'fullday_smp'})).status,403);
   assert.equal((await call(db,'login-links',operator,{email:owner.email})).status,403);
   assert.deepEqual(db.sql.prepare('SELECT role,pin_hash,pin_salt FROM raport_pin_accounts WHERE id=?').get(id),before);
   assert.equal((await call(db,'pin-accounts',operator)).data.accounts.some((item:any)=>item.id===id),false);
   assert.ok((await call(db,'pin-accounts')).data.accounts.some((item:any)=>item.id===id));
-  assert.equal((await call(db,'pin-accounts',owner,{id,name:candidates[0].name,role:'admin',resetPin:true})).status,200);
+  assert.equal((await call(db,'pin-accounts',owner,{id,name:candidates[0].name,role:'admin',adminScope:'fullday_smp',resetPin:true})).status,200);
   assert.equal((await call(db,'pin-accounts',owner,{id,revoke:true})).status,200);
 });
 
@@ -678,6 +672,7 @@ test('ordinary administrators can still create and reset staff accounts and crea
 test('a concurrent promotion cannot be overwritten or deleted by an ordinary administrator',async()=>{
   for(const revoke of [false,true]){
     const db=new SqliteD1(),operator=regularAdministrator(db);
+    const teacherName=(await call(db,'pin-bulk-candidates',operator)).data.candidates[0].name;
     const seeded=await legacyPin(db,{name:teacherName,role:'guru',pin:'50719382'});
     assert.equal(seeded.status,200);const id=seeded.data.account.id;
     const before=db.sql.prepare('SELECT name,pin_hash FROM raport_pin_accounts WHERE id=?').get(id);
@@ -710,6 +705,136 @@ test('Administrator manages teacher and homeroom PIN links without gaining Super
     assert.equal((await call(db,'pin-accounts',operator,{id:account.id,revoke:true})).status,200);
     assert.equal((await call(db,'pin-preview',null,{slug:account.slug})).status,404);
   }
-  assert.equal((await call(db,'pin-accounts',operator,{name:candidates[0].name,role:'super_admin',isSuperAdmin:true})).status,400);
+  assert.equal((await call(db,'pin-accounts',operator,{name:candidates[0].name,role:'super_admin',isSuperAdmin:true})).status,403);
   assert.equal((await call(db,'session',operator)).data.user.isSuperAdmin,false);
+});
+
+test('each core Administrator reads and changes only their program, while Super Admin reads all',async()=>{
+  const scopes=['mukim','fullday_smp','fullday_sma'] as const;
+  const sample=scopes.map(scope=>[...classes.values()].find(item=>classInAdministratorScope(scope,item))!);
+  for(const scope of scopes){
+    const db=new SqliteD1(),operator=regularAdministrator(db,scope);
+    for(const [index,item] of sample.entries())await addStudent(db,student('scope_'+index,item.id));
+    const session=(await call(db,'session',operator)).data.user;
+    assert.equal(session.adminScope,scope);assert.equal(session.isSuperAdmin,false);
+    assert.ok(session.assignedClassIds.every((id:string)=>classInAdministratorScope(scope,classes.get(id))));
+    if(scope!=='mukim')assert.deepEqual(session.availableUnits,[scope==='fullday_smp'?'SMP':'SMA']);
+    const own=sample.find(item=>classInAdministratorScope(scope,item))!,foreign=sample.find(item=>!classInAdministratorScope(scope,item))!;
+    const ownId='scope_'+sample.indexOf(own),foreignId='scope_'+sample.indexOf(foreign);
+    assert.deepEqual((await call(db,'students',operator)).data.students.map((row:any)=>row.id),[ownId]);
+    assert.equal((await call(db,'students')).data.students.length,3);
+    assert.equal((await call(db,'save',operator,{changes:[{kind:'score',id:ownId,subjectId:'matematika',value:91}],adminScope:'mukim',isSuperAdmin:true})).status,200);
+    for(const changes of [
+      [{kind:'identity',id:foreignId,name:'Tidak boleh'}],
+      [{kind:'delete',id:foreignId}],
+      [{kind:'upsert',student:student('new_foreign',foreign.id)}],
+      [{kind:'upsert',student:student(foreignId,own.id)}],
+      [{kind:'upsert',student:student(ownId,foreign.id)}],
+      [{kind:'score',id:ownId,subjectId:'matematika',value:1},{kind:'score',id:foreignId,subjectId:'matematika',value:1}],
+    ])assert.equal((await call(db,'save',operator,{changes})).status,403);
+    const after=(await call(db,'students')).data.students;
+    assert.equal(after.find((row:any)=>row.id===ownId).scores.matematika,91);
+    assert.equal(after.find((row:any)=>row.id===foreignId).classId,foreign.id);
+    db.sql.close();
+  }
+});
+
+test('unassigned legacy administrators fail closed until Super Admin assigns a scope',async()=>{
+  const db=new SqliteD1(),operator=regularAdministrator(db);
+  db.sql.prepare('DELETE FROM raport_administrator_scopes').run();await addStudent(db,student('legacy_scope'));
+  const user=(await call(db,'session',operator)).data.user;
+  assert.equal(user.isSuperAdmin,false);assert.deepEqual(user.assignedClassIds,[]);assert.deepEqual(user.availableUnits,[]);
+  assert.deepEqual((await call(db,'students',operator)).data.students,[]);
+  assert.equal((await call(db,'save',operator,{changes:[{kind:'delete',id:'legacy_scope'}]})).status,403);
+  assert.equal((await call(db,'pin-bulk-candidates',operator)).data.candidates.length,0);
+  assert.equal((await call(db,'master-data',operator)).data.subjects.length,0);
+  assert.equal((await call(db,'members',owner,{email:operator.email,name:teacherName,role:'admin'})).status,400);
+  assert.equal((await call(db,'members',owner,{email:operator.email,name:teacherName,role:'admin',adminScope:'mukim'})).status,200);
+  assert.equal((await call(db,'students',operator)).data.students.length,1);
+});
+
+test('reassigning a core scope is read from the database and blocks an in-flight old-scope save',async()=>{
+  const db=new SqliteD1(),operator=regularAdministrator(db);
+  await addStudent(db,student('scope_race'));
+  db.beforeWrite=()=>db.sql.prepare("UPDATE raport_administrator_scopes SET scope='fullday_smp' WHERE account_key=?").run('email:'+operator.email);
+  assert.equal((await call(db,'save',operator,{changes:[{kind:'identity',id:'scope_race',name:'Must not save'}]})).status,409);
+  assert.equal((await call(db,'students',operator)).data.students.length,0);
+  assert.equal((await call(db,'session',operator)).data.user.adminScope,'fullday_smp');
+  assert.equal((await call(db,'students')).data.students[0].name,'Santri Uji scope_race');
+});
+
+test('each core Administrator creates scope-bound staff links and cannot alter links from another scope',async()=>{
+  for(const scope of ['mukim','fullday_smp','fullday_sma'] as const){
+    const db=new SqliteD1();db.bulkKey='73'.repeat(32);const operator=regularAdministrator(db,scope);
+    const candidates=(await call(db,'pin-bulk-candidates',operator)).data.candidates;
+    assert.ok(candidates.length);
+    for(const row of candidates)assert.ok(permissions(row).user.assignedClassIds!.every(id=>classInAdministratorScope(scope,classes.get(id))));
+    assert.ok(candidates.some((row:any)=>row.role==='wali_kelas'));
+    const own=candidates.find((row:any)=>row.role==='wali_kelas');
+    const created=await call(db,'pin-accounts',operator,{name:own.name,role:own.role});assert.equal(created.status,200);assert.equal(created.data.account.staffScope,scope);
+    const login=await call(db,'pin-login',null,{slug:created.data.account.slug,pin:created.data.pin});assert.equal(login.status,200);
+    assert.equal(login.data.user.staffScope,scope);assert.ok(login.data.user.assignedClassIds.every((id:string)=>classInAdministratorScope(scope,classes.get(id))));
+    assert.ok(login.data.user.homeroomClassIds.length);
+    const all=(await call(db,'pin-bulk-candidates')).data.candidates;
+    const outside=all.find((row:any)=>permissions(row).user.assignedClassIds!.every(id=>!classInAdministratorScope(scope,classes.get(id))))!;assert.ok(outside);
+    const foreign=await call(db,'pin-accounts',owner,{name:outside.name,role:outside.role});assert.equal(foreign.status,200);
+    assert.equal((await call(db,'pin-accounts',operator)).data.accounts.some((row:any)=>row.id===foreign.data.account.id),false);
+    assert.equal((await call(db,'pin-accounts',operator,{id:foreign.data.account.id,name:own.name,role:own.role,resetPin:true})).status,403);
+    assert.equal((await call(db,'pin-accounts',operator,{id:foreign.data.account.id,revoke:true})).status,403);
+    assert.equal((await call(db,'pin-bulk-create',operator,{operationId:crypto.randomUUID(),mode:'staff',entries:[{name:outside.name,role:outside.role}]})).status,403);
+    assert.equal((await call(db,'pin-accounts',operator,{id:created.data.account.id,revoke:true})).status,200);
+  }
+});
+
+test('scoped subject edits and removal preserve names, KKM and membership outside that scope',async()=>{
+  const db=new SqliteD1(),operator=regularAdministrator(db,'fullday_smp');
+  const ids=['mukim','fullday_smp','fullday_sma'].map(scope=>[...classes.values()].find(item=>classInAdministratorScope(scope,item))!.id);
+  const base={kind:'subject',id:'scope_shared_subject',nameId:'Mapel bersama uji',nameAr:'',category:'umum',kkm:70,order:80,classIds:ids,version:0};
+  assert.equal((await call(db,'master-data',owner,{kind:'subject',id:base.id,operation:'save',expectedVersion:0,record:base})).status,200);
+  const shown=(await call(db,'master-data',operator)).data.subjects.find((row:any)=>row.id===base.id);
+  assert.deepEqual(shown.classIds,[ids[1]]);
+  const saved=await call(db,'master-data',operator,{kind:'subject',id:base.id,operation:'save',expectedVersion:shown.version,record:{...shown,nameId:'Mapel khusus SMP Full Day',kkm:82}});
+  assert.equal(saved.status,200);
+  const raw=(await call(db,'master-data')).data.subjects.find((row:any)=>row.id===base.id);
+  assert.equal(raw.nameId,base.nameId);assert.equal(raw.kkm,70);assert.deepEqual(raw.classIds.slice().sort(),ids.slice().sort());
+  assert.equal(raw.classSettings[ids[1]].nameId,'Mapel khusus SMP Full Day');assert.equal(raw.classSettings[ids[1]].kkm,82);
+  assert.equal(raw.classSettings[ids[0]],undefined);assert.equal(raw.classSettings[ids[2]],undefined);
+  const version=raw.version;
+  assert.equal((await call(db,'master-data',operator,{kind:'subject',id:base.id,operation:'save',expectedVersion:version,record:{...shown,classIds:ids}})).status,403);
+  const removed=await call(db,'master-data',operator,{kind:'subject',id:base.id,operation:'delete',expectedVersion:version});assert.equal(removed.status,200);
+  const after=(await call(db,'master-data')).data.subjects.find((row:any)=>row.id===base.id);
+  assert.deepEqual(after.classIds,[ids[0],ids[2]]);assert.equal(after.nameId,base.nameId);assert.equal(after.kkm,70);
+});
+
+test('teacher records created by a scoped Administrator cannot be changed or deleted by another scope',async()=>{
+  const db=new SqliteD1(),operator=regularAdministrator(db,'fullday_smp');
+  const record={kind:'teacher',id:'scope_teacher',name:'Guru Khusus Lingkup Uji',nip:'',email:'',phone:'0812',unit:'SMP',adminScope:'mukim'};
+  const input={kind:'teacher',id:record.id,operation:'save',expectedVersion:0,record};
+  assert.equal((await call(db,'master-data',operator,{...input,record:{...record,unit:'SMA'}})).status,403);
+  assert.equal((await call(db,'master-data',operator,input)).status,200);
+  const saved=(await call(db,'master-data')).data.teachers.find((row:any)=>row.id===record.id);assert.equal(saved.adminScope,'fullday_smp');
+  db.sql.prepare("UPDATE raport_administrator_scopes SET scope='fullday_sma' WHERE account_key=?").run('email:'+operator.email);
+  assert.equal((await call(db,'master-data',operator)).data.teachers.some((row:any)=>row.id===record.id),false);
+  assert.equal((await call(db,'master-data',operator,{...input,expectedVersion:saved.version,record:{...saved,phone:'999'}})).status,403);
+  assert.equal((await call(db,'master-data',operator,{...input,operation:'delete',expectedVersion:saved.version})).status,403);
+  assert.equal((await call(db,'master-data')).data.teachers.find((row:any)=>row.id===record.id).phone,'0812');
+});
+
+test('a shared teacher can receive separate scope-bound links and old bulk receipts cannot cross a reassignment',async()=>{
+  const db=new SqliteD1();db.bulkKey='84'.repeat(32);const operator=regularAdministrator(db);
+  const candidates=(await call(db,'pin-bulk-candidates',operator)).data.candidates;
+  const shared=candidates.find((row:any)=>permissions({name:row.name,role:'guru'}).user.assignedClassIds!.some(id=>classInAdministratorScope('fullday_smp',classes.get(id))));assert.ok(shared);
+  const body={operationId:crypto.randomUUID(),mode:'staff',entries:[{name:shared.name,role:shared.role}]};
+  const mukim=await call(db,'pin-bulk-create',operator,body);assert.equal(mukim.status,200);assert.equal(mukim.data.created.length,1);
+  db.sql.prepare("UPDATE raport_administrator_scopes SET scope='fullday_smp' WHERE account_key=?").run('email:'+operator.email);
+  assert.equal((await call(db,'pin-bulk-create',operator,body)).status,409);
+  const wali=permissions({name:shared.name,role:'wali_kelas',staffScope:'fullday_smp'}).user.homeroomClassIds!.length>0;
+  const fd=await call(db,'pin-accounts',operator,{name:shared.name,role:wali?'wali_kelas':'guru'});assert.equal(fd.status,200);
+  assert.notEqual(fd.data.account.id,mukim.data.created[0].id);assert.notEqual(fd.data.pin,mukim.data.created[0].pin);
+  assert.equal((await call(db,'pin-accounts',operator,{id:mukim.data.created[0].id,revoke:true})).status,403);
+  for(const [scope,account,pin] of [['mukim',mukim.data.created[0],mukim.data.created[0].pin],['fullday_smp',fd.data.account,fd.data.pin]] as const){
+    const login=await call(db,'pin-login',null,{slug:new URL(account.path,'https://raport.test').hash.slice('#masuk='.length),pin});
+    assert.equal(login.status,200);assert.equal(login.data.user.staffScope,scope);
+    assert.ok(login.data.user.assignedClassIds.every((id:string)=>classInAdministratorScope(scope,classes.get(id))));
+  }
 });

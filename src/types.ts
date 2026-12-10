@@ -53,6 +53,7 @@ export interface CalculatedStudent extends StudentRecord {
   rank: number;
 }
 
+export type AdministratorScope = 'mukim' | 'fullday_smp' | 'fullday_sma';
 export type UserRole = 'guru' | 'wali_kelas' | 'admin';
 export interface PinBulkCandidate {
   name:string; role:UserRole; classNames:string[]; subjectNames:string[]; exists:boolean; accountRole?:UserRole;
@@ -74,6 +75,8 @@ export type JenjangUnit = 'SMP' | 'SMA' | 'TMMIA';
 export interface AuthUser {
   loginMethod?: 'pin' | 'chatgpt' | 'google' | 'password';
   isSuperAdmin?: boolean;
+  adminScope?:AdministratorScope;
+  staffScope?:AdministratorScope;
   username?: string;
   requirePasswordChange?: boolean;
   email?: string;

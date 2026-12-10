@@ -1,3 +1,4 @@
+import {administratorScopeLabel} from '../utils/administratorScope';
 import React, { useEffect, useState } from 'react';
 import type { AuthUser, JenjangUnit } from '../types';
 import { loginWithPin, type LoginLinkPreview } from '../services/raportApi';
@@ -39,7 +40,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, personalLi
       <SchoolLogo size={72} className="mx-auto mb-5" />
       <p className="text-sm font-semibold tracking-widest uppercase text-emerald-700">Pondok Modern Al-Ghozali</p>
       <h1 className="text-3xl font-bold text-slate-900 mt-3">{personalLink?'Selamat datang':'Raport Integrasi'}</h1>
-      {personalLink?<div className="mt-5 rounded-xl border border-emerald-200 bg-emerald-50 p-4"><p className="text-xl font-bold text-emerald-950 break-words">{personalLink.name}</p><p className="mt-2 text-sm font-medium text-emerald-800">{roleLabel}{personalLink.role!=='admin'?' · Sesuai penugasan':''}</p></div>:<p className="text-base text-slate-600 leading-relaxed mt-4">{showOwnerForm?'Masuk sebagai Super Admin menggunakan nama akun dan password.':'Masuk menggunakan nama akun dan PIN Anda.'}</p>}
+      {personalLink?<div className="mt-5 rounded-xl border border-emerald-200 bg-emerald-50 p-4"><p className="text-xl font-bold text-emerald-950 break-words">{personalLink.name}</p><p className="mt-2 text-sm font-medium text-emerald-800">{roleLabel}{personalLink.staffScope?' · '+administratorScopeLabel(personalLink.staffScope).split(' · ')[1]:personalLink.role!=='admin'?' · Sesuai penugasan':''}</p></div>:<p className="text-base text-slate-600 leading-relaxed mt-4">{showOwnerForm?'Masuk sebagai Super Admin menggunakan nama akun dan password.':'Masuk menggunakan nama akun dan PIN Anda.'}</p>}
       {noticeMessage&&<p role="status" className="mt-5 rounded-xl bg-emerald-50 p-4 text-sm text-emerald-900">{noticeMessage}</p>}
       {(error||errorMessage)&&<p role="alert" className="mt-5 rounded-xl bg-rose-50 p-4 text-sm text-rose-800">{error||errorMessage}</p>}
       {showOwnerForm?<SuperAdminLogin/>:inactiveLink?<a href="/" target="_top" className="mt-6 inline-flex rounded-xl bg-emerald-800 px-5 py-3 font-semibold text-white">Buka halaman masuk umum</a>:usePin?<form onSubmit={submit} className="mt-6 space-y-4 text-left">
